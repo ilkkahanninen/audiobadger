@@ -1,0 +1,30 @@
+{
+  "name": "@badger/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "BADGER_PUBLIC_PORT=5173 tsx watch --clear-screen=false src/index.ts",
+    "start": "NODE_ENV=production tsx src/index.ts"
+  },
+  "dependencies": {
+    "@badger/shared": "*",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "music-metadata": "^13.0.5",
+    "pino-pretty": "^13.2.0",
+    "playwright-core": "^1.65.2",
+    "qrcode": "^1.5.4",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.7",
+    "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2"
+  }
+}

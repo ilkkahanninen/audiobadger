@@ -1,0 +1,124 @@
+# Badger Audio
+
+A party jukebox that runs on your laptop. Guests open a web page on their phones,
+add songs and vote on what plays next. The music comes out of the laptop.
+
+- **Adding songs:** guests can add
+  - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
+    [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
+  - direct links to audio files
+  - audio files uploaded from the phone
+- **Next song:** the song with the most upvotes plays next.
+  - On a tie, the song whose adder had a song play longest ago goes first. When nobody votes,
+    this rotates fairly between guests.
+  - A guest can't vote for their own songs.
+- **Skipping:** the current song is skipped once enough guests vote to skip
+  (by default half of the active guests, at least 2). Guests can skip their own song right away.
+- **The laptop** is only for setup. It shows a QR code for guests and has playback controls,
+  guest management and settings.
+- **The party screen** shows the QR code, what's playing and what's next, full screen with no
+  controls. Put it on a TV or on the laptop itself.
+
+## Requirements
+
+- macOS (TIDAL control and system volume use macOS features)
+- Node.js 22 or newer
+- Homebrew packages: `brew install mpv ffmpeg yt-dlp`
+- Optional: the TIDAL desktop app, logged in to an account with a subscription
+
+## Running
+
+```sh
+npm install
+npm start        # builds the web UI and starts the server on port 8420
+```
+
+Open **http://127.0.0.1:8420/host** on the laptop. Guests scan the QR code shown there.
+The first time it runs, macOS asks whether to allow incoming network connections. Allow them.
+
+For development, run `npm run dev`. The server runs with auto-reload and the UI is served by Vite
+on port 5173, so open http://127.0.0.1:5173/host. Run `npm test` for the unit and integration tests.
+
+Settings (environment variables):
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `8420` | HTTP port |
+| `BADGER_DATA_DIR` | `~/Library/Application Support/BadgerAudio` | Database, downloads, uploads |
+| `BADGER_MPV_AO` | none | e.g. `null` to silence playback while testing |
+
+## Party screen
+
+On the host page, press **Open party screen**. When a TV or another display is connected, pick it
+first. The party screen opens in Google Chrome's kiosk mode (Chromium, Edge and Brave also work),
+in its own private browser profile:
+
+- It fills the screen. There's no address bar or tabs, and the pointer is hidden.
+- Keys, right-click, zooming, text selection and going back are blocked on the page.
+- If someone quits it or closes its window, it reopens within a few seconds. If it keeps closing
+  (5 times in a minute), it stays closed and the host page says so.
+- The Mac doesn't sleep or turn off the screen while the party screen is open.
+
+To get back to the host page, press ⌘-Tab. Close the party screen with the button on the host page.
+
+A web page can't block macOS shortcuts like ⌘-Tab or ⌘-Q, so someone at the keyboard can still
+switch away. For a fully locked laptop, use a separate macOS user account with only the party
+screen.
+
+The party screen is also at `/display` on any device: open it in any browser and click to go full
+screen. It shows only what guests can already see.
+
+## How each source plays
+
+| Link | Played by | Private? |
+|---|---|---|
+| YouTube, SoundCloud, other sites | yt-dlp downloads the audio and mpv plays it | Yes: no cookies or accounts are used |
+| Direct file links, uploads | Downloaded/stored, then played with mpv | Yes |
+| TIDAL | The host's **TIDAL desktop app**, remote-controlled | No: TIDAL has no private mode |
+| Spotify | **Not played on Spotify yet.** The song is looked up on YouTube and played from there | Yes |
+
+### TIDAL
+
+1. On the host page, open **Music sources** and press **Connect TIDAL**. This restarts the TIDAL app
+   with remote control enabled (`--remote-debugging-port=9223`, reachable only from the laptop itself).
+2. In TIDAL's settings, turn **Autoplay** off. Badger Audio also pauses TIDAL at the end of each
+   track, so nothing extra plays, but the last fraction of a second may get cut.
+
+Badger Audio drives TIDAL through its UI, so a TIDAL app update can break it. Everything that
+depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
+TIDAL can't play a track, it's played from YouTube instead (this can be turned off in Settings).
+
+### Why guests can't connect their own accounts
+
+The original plan let guests connect their own Spotify and TIDAL accounts from their phones. That
+was dropped:
+
+- Spotify developer apps are limited to 5 users, each one added by hand, and a phone login needs
+  an HTTPS address the laptop doesn't have.
+- TIDAL's official API only lets third-party apps play 30-second previews.
+
+Instead, the host's own logged-in desktop apps play the music. See `docs/spikes.md`.
+
+## Project layout
+
+```
+packages/shared   Types and the link parser used by both server and UI
+apps/server       Fastify server: queue, voting, playback adapters (mpv, TIDAL), yt-dlp
+apps/web          Svelte UI: guest view (/), host view (/host), party screen (/display)
+docs/spikes.md    Findings from the playback experiments
+```
+
+Core logic with tests:
+- `queue/selector.ts`: next-song rule and predicted order
+- `queue/skip.ts`: skip threshold
+- `playback/end-detector.ts`: track-end detection for remote-controlled apps
+- `playback/controller.ts`: playback state machine
+
+## Notes
+
+- This is meant for private parties. The streaming services only allow personal, non-commercial use.
+  Downloading from YouTube is against YouTube's terms, and automating the TIDAL app goes against
+  TIDAL's guidelines. Only the host's own accounts are involved.
+- Downloaded and uploaded files are deleted an hour after they've played.
+- Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
+  or make guests co-hosts, who can skip and remove any song.

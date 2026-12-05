@@ -1,0 +1,292 @@
+import { EventEmitter } from 'node:events';
+import { stat } from 'node:fs/promises';
+import { chromium, type Browser, type Page } from 'playwright-core';
+import type { SourceHealth } from '@badger/shared';
+import type { QueueItem } from '../../db/store.ts';
+import { run } from '../../media/proc.ts';
+import { EndDetector, parseClock, type Verdict } from '../end-detector.ts';
+import {
+  HAS_PLAYER_JS,
+  navigateJs,
+  PAUSE_BUTTON,
+  PLAY_BUTTON,
+  READ_STATE_JS,
+  TIDAL_PAGE_HOST,
+  trackRow,
+  type TidalDomState,
+} from './tidal-selectors.ts';
+import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
+
+const APP_PATH = '/Applications/TIDAL.app';
+const LABEL = 'TIDAL (desktop app)';
+
+interface Session {
+  itemId: number;
+  trackId: string;
+  detector: EndDetector;
+  timer: NodeJS.Timeout | null;
+}
+
+/**
+ * Plays TIDAL tracks in the host's TIDAL desktop app, driven over the Chrome DevTools
+ * Protocol. The app must be started with --remote-debugging-port (see relaunch()).
+ */
+export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
+  readonly kind = 'tidal' as const;
+  private browser: Browser | null = null;
+  private page: Page | null = null;
+  private connecting: Promise<Page> | null = null;
+  private session: Session | null = null;
+
+  constructor(private readonly settings: () => { tidalEnabled: boolean; tidalDebugPort: number }) {
+    super();
+  }
+
+  private get port(): number {
+    return this.settings().tidalDebugPort;
+  }
+
+  async health(): Promise<SourceHealth> {
+    const base = { id: 'tidal' as const, label: LABEL, incognito: 'unsupported' as const };
+    if (!this.settings().tidalEnabled) {
+      return { ...base, ok: false, disabled: true, detail: 'Turned off in settings. TIDAL links play via a YouTube match.' };
+    }
+    if (!(await exists(APP_PATH))) return { ...base, ok: false, detail: 'TIDAL app is not installed' };
+    if (!(await this.debugPortOpen())) {
+      const running = await isRunning();
+      return {
+        ...base,
+        ok: false,
+        detail: running
+          ? 'TIDAL is running without remote control. Use "Connect TIDAL" to relaunch it.'
+          : 'TIDAL is not running. Use "Connect TIDAL" to start it.',
+      };
+    }
+    try {
+      const page = await this.connect();
+      const loggedIn = (await page.evaluate(HAS_PLAYER_JS)) as boolean;
+      return loggedIn
+        ? { ...base, ok: true, detail: 'Connected', version: await this.appVersion() }
+        : { ...base, ok: false, detail: 'TIDAL is open but not logged in' };
+    } catch (err) {
+      return { ...base, ok: false, detail: `Cannot control TIDAL: ${(err as Error).message}` };
+    }
+  }
+
+  /** Quits TIDAL and starts it again with the remote debugging port open. */
+  async relaunch(): Promise<void> {
+    await this.disconnect();
+    if (await isRunning()) {
+      await run('osascript', ['-e', 'quit app "TIDAL"'], { timeoutMs: 10_000 }).catch(() => {});
+      const deadline = Date.now() + 15_000;
+      while ((await isRunning()) && Date.now() < deadline) await sleep(250);
+      if (await isRunning()) throw new AdapterUnavailableError('TIDAL did not quit; close it manually and retry.');
+    }
+    await run('open', ['-a', 'TIDAL', '--args', `--remote-debugging-port=${this.port}`]);
+    const deadline = Date.now() + 30_000;
+    while (!(await this.debugPortOpen())) {
+      if (Date.now() > deadline) throw new AdapterUnavailableError('TIDAL started but remote control did not open.');
+      await sleep(500);
+    }
+    // Give the web app a moment to render its player.
+    const page = await this.connect();
+    await page.waitForSelector('[data-test="footer-player"]', { timeout: 30_000 }).catch(() => {});
+  }
+
+  async play(item: QueueItem): Promise<void> {
+    const trackId = item.playRef;
+    if (!trackId) throw new AdapterUnavailableError('Item has no TIDAL track id.');
+    if (!this.settings().tidalEnabled) throw new AdapterUnavailableError('TIDAL is disabled.');
+    this.endSession();
+    const page = await this.connect();
+
+    await page.evaluate(navigateJs(`/track/${trackId}`));
+    const row = page.locator(trackRow(trackId)).first();
+    await row.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
+      throw new Error('Track not found in TIDAL (unavailable in this region or subscription?)');
+    });
+    await row.scrollIntoViewIfNeeded();
+    await row.dblclick({ position: { x: 200, y: 10 } });
+
+    const session: Session = {
+      itemId: item.id,
+      trackId,
+      detector: new EndDetector(trackId, Date.now(), { nearEndMs: 1000, endedSlackMs: 1500, startTimeoutMs: 15_000 }),
+      timer: null,
+    };
+    this.session = session;
+
+    // Wait until TIDAL reports our track playing.
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const verdict = await this.poll(session);
+      if (session !== this.session) throw new Error('Playback was replaced');
+      if (session.detector.hasStarted) break;
+      if (verdict === 'start-timeout' || Date.now() > deadline) {
+        this.endSession();
+        throw new Error('TIDAL did not start playing the track');
+      }
+      await sleep(250);
+    }
+    this.schedule(session);
+  }
+
+  async pause(): Promise<void> {
+    await this.click(PAUSE_BUTTON);
+  }
+
+  async resume(): Promise<void> {
+    await this.click(PLAY_BUTTON);
+  }
+
+  async stop(): Promise<void> {
+    this.endSession();
+    await this.click(PAUSE_BUTTON);
+  }
+
+  async dispose(): Promise<void> {
+    this.endSession();
+    await this.disconnect();
+  }
+
+  // ---------- internals ----------
+
+  private schedule(session: Session): void {
+    if (session !== this.session) return;
+    const remaining = this.lastDurationMs !== null ? this.lastDurationMs - this.lastPositionMs : Infinity;
+    const delay = remaining < 5_000 ? 250 : 1000;
+    session.timer = setTimeout(() => {
+      void this.poll(session)
+        .then((verdict) => this.handleVerdict(session, verdict))
+        .catch((error: Error) => {
+          if (session !== this.session) return;
+          this.endSession();
+          this.emit('error', { itemId: session.itemId, error });
+        });
+    }, delay);
+  }
+
+  private lastPositionMs = 0;
+  private lastDurationMs: number | null = null;
+
+  private async poll(session: Session): Promise<Verdict> {
+    const page = await this.connect();
+    const s = (await page.evaluate(READ_STATE_JS)) as TidalDomState;
+    const positionMs = parseClock(s.current) ?? 0;
+    const durationMs = parseClock(s.duration);
+    this.lastPositionMs = positionMs;
+    this.lastDurationMs = durationMs;
+    const verdict = session.detector.update({ trackId: s.trackId, playing: s.playing, positionMs, durationMs }, Date.now());
+    if (verdict === 'playing' || verdict === 'paused') {
+      this.emit('progress', { itemId: session.itemId, positionMs, durationMs, playing: verdict === 'playing' });
+    }
+    return verdict;
+  }
+
+  private async handleVerdict(session: Session, verdict: Verdict): Promise<void> {
+    if (session !== this.session) return;
+    switch (verdict) {
+      case 'end-now':
+        this.endSession();
+        await this.click(PAUSE_BUTTON);
+        this.emit('ended', { itemId: session.itemId });
+        return;
+      case 'ended':
+        this.endSession();
+        this.emit('ended', { itemId: session.itemId });
+        return;
+      case 'start-timeout':
+        this.endSession();
+        this.emit('error', { itemId: session.itemId, error: new Error('TIDAL stopped responding') });
+        return;
+      default:
+        this.schedule(session);
+    }
+  }
+
+  private endSession(): void {
+    if (this.session?.timer) clearTimeout(this.session.timer);
+    this.session = null;
+  }
+
+  private async click(selector: string): Promise<void> {
+    const page = this.page;
+    if (!page) return;
+    const el = page.locator(selector).first();
+    if (await el.isVisible().catch(() => false)) await el.click({ timeout: 5000 }).catch(() => {});
+  }
+
+  private async connect(): Promise<Page> {
+    if (this.page && !this.page.isClosed() && this.browser?.isConnected()) return this.page;
+    this.connecting ??= (async () => {
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.port}`, { timeout: 10_000 });
+      const page = browser
+        .contexts()
+        .flatMap((c) => c.pages())
+        .find((p) => p.url().includes(TIDAL_PAGE_HOST));
+      if (!page) {
+        await browser.close().catch(() => {});
+        throw new AdapterUnavailableError('TIDAL window not found');
+      }
+      browser.on('disconnected', () => {
+        if (this.browser === browser) {
+          this.browser = null;
+          this.page = null;
+          const s = this.session;
+          this.endSession();
+          if (s) this.emit('error', { itemId: s.itemId, error: new Error('Lost connection to TIDAL') });
+        }
+      });
+      this.browser = browser;
+      this.page = page;
+      return page;
+    })().finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  private async disconnect(): Promise<void> {
+    const browser = this.browser;
+    this.browser = null;
+    this.page = null;
+    // For connectOverCDP, close() only disconnects; it does not quit the app.
+    await browser?.close().catch(() => {});
+  }
+
+  private async debugPortOpen(): Promise<boolean> {
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.port}/json/version`, { signal: AbortSignal.timeout(2000) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private async appVersion(): Promise<string | undefined> {
+    try {
+      const { stdout } = await run('defaults', ['read', `${APP_PATH}/Contents/Info.plist`, 'CFBundleShortVersionString']);
+      return stdout.trim();
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+async function isRunning(): Promise<boolean> {
+  try {
+    await run('pgrep', ['-f', `${APP_PATH}/Contents/MacOS/TIDAL`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

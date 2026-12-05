@@ -1,0 +1,19 @@
+{
+  "name": "badgeraudio",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,magenta \"npm -w @badger/server run dev\" \"npm -w @badger/web run dev\"",
+    "build": "npm -w @badger/web run build",
+    "start": "npm run build && npm -w @badger/server run start",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/shared && tsc -p apps/server && npm -w @badger/web run check"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

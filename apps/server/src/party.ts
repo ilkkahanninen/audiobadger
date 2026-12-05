@@ -1,0 +1,271 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import type {
+  DisplayStateView,
+  DisplayStatus,
+  HostStateView,
+  HostUserView,
+  NowPlayingView,
+  PartyStateView,
+  QueueItemView,
+  Settings,
+  UserRole,
+  UserView,
+} from '@badger/shared';
+import { lanAddresses, type AppConfig } from './config.ts';
+import type { QueueItem, Store, User } from './db/store.ts';
+import type { PlaybackController } from './playback/controller.ts';
+import type { QueueService } from './queue/queue-service.ts';
+import { UserError } from './queue/queue-service.ts';
+import { predictOrder } from './queue/selector.ts';
+import { skipThreshold } from './queue/skip.ts';
+import type { SourceMonitor } from './sources.ts';
+
+const ACTIVE_WINDOW_MS = 10 * 60_000;
+const RECENT_FAILED_MS = 30 * 60_000;
+
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/** Snapshot shared by all viewers; personalised per user by `forUser`. */
+interface BaseState {
+  settings: Settings;
+  users: Map<number, User>;
+  playing: QueueItem | null;
+  skipVoters: Set<number>;
+  queue: { item: QueueItem; voters: Set<number> }[];
+  recent: QueueItem[];
+}
+
+/**
+ * Facade the HTTP/WS layer talks to: identity, actions, presence, and the views sent to clients.
+ */
+export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
+  /** userId → number of open guest sockets */
+  private readonly online = new Map<number, number>();
+
+  constructor(
+    private readonly store: Store,
+    readonly queue: QueueService,
+    readonly playback: PlaybackController,
+    readonly sources: SourceMonitor,
+    private readonly config: AppConfig,
+  ) {
+    super();
+    queue.on('changed', () => this.emit('changed'));
+    playback.on('changed', () => this.emit('changed'));
+    sources.on('changed', () => this.emit('changed'));
+  }
+
+  // ---------- identity ----------
+
+  join(nickname: string): { user: User; token: string } {
+    const token = randomBytes(32).toString('base64url');
+    const user = this.store.createUser(nickname.trim(), hashToken(token));
+    this.emit('changed');
+    return { user, token };
+  }
+
+  authenticate(token: string | undefined): User | null {
+    if (!token) return null;
+    const user = this.store.getUserByTokenHash(hashToken(token));
+    if (!user || user.bannedAt) return null;
+    return user;
+  }
+
+  touch(user: User): void {
+    if (Date.now() - user.lastSeenAt > 30_000) this.store.touchUser(user.id);
+  }
+
+  setOnline(userId: number, delta: 1 | -1): void {
+    const n = (this.online.get(userId) ?? 0) + delta;
+    if (n <= 0) this.online.delete(userId);
+    else this.online.set(userId, n);
+    this.store.touchUser(userId);
+    this.emit('changed');
+  }
+
+  activeUserCount(): number {
+    const cutoff = Date.now() - ACTIVE_WINDOW_MS;
+    return this.store.listUsers().filter((u) => !u.bannedAt && (this.online.has(u.id) || u.lastSeenAt >= cutoff)).length;
+  }
+
+  // ---------- actions ----------
+
+  async skipVote(user: User, vote: boolean): Promise<void> {
+    const playing = this.playback.current;
+    if (!playing) throw new UserError('Nothing is playing.');
+    if (vote && this.canSkipNow(user, playing)) {
+      await this.playback.skip();
+      return;
+    }
+    this.store.setVote('skip_votes', playing.id, user.id, vote);
+    const votes = this.store.voters('skip_votes', [playing.id]).get(playing.id)?.size ?? 0;
+    if (votes >= skipThreshold(this.activeUserCount(), this.store.getSettings())) {
+      await this.playback.skip();
+    } else {
+      this.emit('changed');
+    }
+  }
+
+  async removeItem(user: User | 'host', itemId: number): Promise<void> {
+    const item = this.store.getItem(itemId);
+    if (!item) throw new UserError('No such song.', 404);
+    const allowed = user === 'host' || user.role === 'cohost' || item.userId === user.id;
+    if (!allowed) throw new UserError('You can only remove your own songs.', 403);
+    if (item.status === 'playing') await this.playback.removeCurrent();
+    else this.queue.remove(itemId);
+  }
+
+  canSkipNow(user: User, playing: QueueItem): boolean {
+    return user.role === 'cohost' || (playing.userId === user.id && this.store.getSettings().adderCanSkip);
+  }
+
+  // ---------- host actions ----------
+
+  renameUser(id: number, nickname: string): void {
+    this.store.renameUser(id, nickname);
+    this.emit('changed');
+  }
+
+  setRole(id: number, role: UserRole): void {
+    this.store.setRole(id, role);
+    this.emit('changed');
+  }
+
+  /** Bans a user: they lose access and their waiting songs are removed. */
+  setBanned(id: number, banned: boolean): void {
+    this.store.setBanned(id, banned);
+    if (banned) {
+      for (const item of this.store.listItems(['pending', 'queued'])) {
+        if (item.userId === id) this.queue.remove(item.id);
+      }
+      this.emit('kicked', id);
+    }
+    this.emit('changed');
+  }
+
+  updateSettings(patch: Partial<Settings>): Settings {
+    const next = this.store.updateSettings(patch);
+    this.emit('changed');
+    return next;
+  }
+
+  // ---------- views ----------
+
+  buildBase(): BaseState {
+    const settings = this.store.getSettings();
+    const users = new Map(this.store.listUsers().map((u) => [u.id, u]));
+    const playing = this.playback.current;
+    const waiting = this.store.listItems(['queued', 'pending']);
+    const voters = this.store.voters('votes', waiting.map((i) => i.id));
+    const lastPlayed = this.store.lastPlayedAtByUser();
+    const withVotes = waiting.map((item) => ({ item, voters: voters.get(item.id) ?? new Set<number>(), id: item.id, userId: item.userId, votes: voters.get(item.id)?.size ?? 0, addedAt: item.addedAt }));
+    // Ready songs in predicted order, then songs still downloading.
+    const ready = predictOrder(withVotes.filter((w) => w.item.status === 'queued'), lastPlayed, Date.now());
+    const pending = withVotes.filter((w) => w.item.status === 'pending');
+    return {
+      settings,
+      users,
+      playing,
+      skipVoters: playing ? (this.store.voters('skip_votes', [playing.id]).get(playing.id) ?? new Set()) : new Set(),
+      queue: [...ready, ...pending].map(({ item, voters }) => ({ item, voters })),
+      recent: this.store.recentItems(5),
+    };
+  }
+
+  forUser(base: BaseState, user: User | null): PartyStateView {
+    const s = base.settings;
+    const view = (item: QueueItem, voters: Set<number>): QueueItemView => toItemView(item, base.users, voters, user);
+    let nowPlaying: NowPlayingView | null = null;
+    if (base.playing) {
+      const pb = this.playback;
+      nowPlaying = {
+        ...view(base.playing, new Set()),
+        startedAt: base.playing.startedAt ?? Date.now(),
+        positionMs: pb.positionMs,
+        durationMs: pb.durationMs ?? base.playing.durationMs,
+        paused: pb.state !== 'playing',
+        sampledAt: pb.sampledAt,
+        skipVotes: base.skipVoters.size,
+        skipNeeded: skipThreshold(this.activeUserCount(), s),
+        skipVotedByMe: user ? base.skipVoters.has(user.id) : false,
+        canSkipNow: user ? this.canSkipNow(user, base.playing) : false,
+      };
+    }
+    return {
+      partyName: s.partyName,
+      me: user ? userView(user) : null,
+      nowPlaying,
+      queue: base.queue.map(({ item, voters }) => view(item, voters)),
+      myFailed: user
+        ? this.store.failedItemsForUser(user.id, Date.now() - RECENT_FAILED_MS).map((i) => view(i, new Set()))
+        : [],
+      recent: base.recent.map((i) => view(i, new Set())),
+      limits: { maxQueuedPerUser: s.maxQueuedPerUser, maxUploadMb: s.maxUploadMb, maxDurationMin: s.maxDurationMin },
+      serverTime: Date.now(),
+    };
+  }
+
+  /** Addresses guests can open, most likely first. */
+  guestUrls(): string[] {
+    const urls = lanAddresses().map((ip) => `http://${ip}:${this.config.publicPort}`);
+    return urls.length > 0 ? urls : [`http://localhost:${this.config.publicPort}`];
+  }
+
+  displayState(base: BaseState): DisplayStateView {
+    const joinUrls = this.guestUrls();
+    return { party: this.forUser(base, null), joinUrl: joinUrls[0]!, joinUrls, serverTime: Date.now() };
+  }
+
+  hostState(base: BaseState, volume: number | null, display: DisplayStatus): HostStateView {
+    const counts = new Map<number, number>();
+    for (const { item } of base.queue) counts.set(item.userId, (counts.get(item.userId) ?? 0) + 1);
+    const users: HostUserView[] = [...base.users.values()].map((u) => ({
+      ...userView(u),
+      createdAt: u.createdAt,
+      lastSeenAt: u.lastSeenAt,
+      online: this.online.has(u.id),
+      banned: !!u.bannedAt,
+      queued: counts.get(u.id) ?? 0,
+    }));
+    const guestUrls = this.guestUrls();
+    return {
+      guestUrl: guestUrls[0]!,
+      guestUrls,
+      party: this.forUser(base, null),
+      users,
+      sources: this.sources.current,
+      settings: base.settings,
+      playback: { state: this.playback.state, alert: this.playback.alert },
+      volume,
+      display,
+    };
+  }
+}
+
+function userView(u: User): UserView {
+  return { id: u.id, nickname: u.nickname, role: u.role };
+}
+
+function toItemView(item: QueueItem, users: Map<number, User>, voters: Set<number>, me: User | null): QueueItemView {
+  const adder = users.get(item.userId);
+  return {
+    id: item.id,
+    addedBy: adder ? userView(adder) : { id: item.userId, nickname: '?', role: 'guest' },
+    sourceKind: item.sourceKind,
+    url: item.url,
+    title: item.title,
+    artist: item.artist,
+    artworkUrl: item.artworkUrl,
+    durationMs: item.durationMs,
+    status: item.status,
+    fallback: item.fallback,
+    error: item.error,
+    votes: voters.size,
+    votedByMe: me ? voters.has(me.id) : false,
+    mine: me ? item.userId === me.id : false,
+    addedAt: item.addedAt,
+  };
+}

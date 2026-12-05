@@ -1,0 +1,209 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import Fastify, { LogController } from 'fastify';
+import type { WebSocket } from 'ws';
+import type { DisplayServerMessage, HostServerMessage, PlayKind, ServerMessage } from '@badger/shared';
+import { lanAddresses, loadConfig } from './config.ts';
+import { openDb } from './db/db.ts';
+import { KioskDisplay } from './display/kiosk.ts';
+import { Store } from './db/store.ts';
+import { currentUser, isLoopback, registerRoutes } from './http/routes.ts';
+import { YtDlp } from './media/ytdlp.ts';
+import { Party } from './party.ts';
+import { MpvAdapter } from './playback/adapters/mpv.ts';
+import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
+import type { PlayerAdapter } from './playback/adapters/types.ts';
+import { PlaybackController } from './playback/controller.ts';
+import { getSystemVolume } from './platform/macos/system-volume.ts';
+import { QueueService } from './queue/queue-service.ts';
+import { SourceMonitor } from './sources.ts';
+
+const config = loadConfig();
+const app = Fastify({
+  // Readable logs: this runs in a terminal on the host's laptop, not in a log pipeline.
+  logger: { level: 'info', transport: { target: 'pino-pretty', options: { ignore: 'pid,hostname,reqId', translateTime: 'HH:MM:ss' } } },
+  logController: new LogController({ disableRequestLogging: true }),
+  bodyLimit: 1_000_000,
+});
+const log = app.log;
+
+// ---------- wiring ----------
+
+const store = new Store(openDb(config.dbPath));
+const ytdlp = new YtDlp(config.binDir);
+// BADGER_MPV_AO=null silences playback (for tests).
+const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : []);
+const tidal = new TidalDesktopAdapter(() => store.getSettings());
+const adapters = new Map<PlayKind, PlayerAdapter>([
+  ['file', mpv],
+  ['tidal', tidal],
+]);
+const sources = new SourceMonitor(ytdlp, [mpv, tidal]);
+const queue = new QueueService(store, config, ytdlp, sources, log);
+const playback = new PlaybackController(store, adapters, queue, log);
+const party = new Party(store, queue, playback, sources, config);
+const kiosk = new KioskDisplay(config.dataDir, log);
+void kiosk.refreshScreens();
+
+await mpv.setNormalize(store.getSettings().normalizeLoudness);
+party.on('changed', () => void mpv.setNormalize(store.getSettings().normalizeLoudness));
+
+// ---------- realtime ----------
+
+const guestSockets = new Map<WebSocket, number | null>();
+const hostSockets = new Set<WebSocket>();
+const displaySockets = new Set<WebSocket>();
+let volume: number | null = null;
+
+async function refreshVolume(): Promise<void> {
+  const v = await getSystemVolume();
+  if (v !== volume) {
+    volume = v;
+    scheduleBroadcast();
+  }
+}
+
+let broadcastTimer: NodeJS.Timeout | null = null;
+function scheduleBroadcast(): void {
+  broadcastTimer ??= setTimeout(() => {
+    broadcastTimer = null;
+    broadcast();
+  }, 50);
+}
+
+function send(ws: WebSocket, msg: unknown): void {
+  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+}
+
+function broadcast(): void {
+  if (guestSockets.size === 0 && hostSockets.size === 0 && displaySockets.size === 0) return;
+  const base = party.buildBase();
+  for (const [ws, userId] of guestSockets) {
+    const user = userId !== null ? (store.getUser(userId) ?? null) : null;
+    send(ws, { type: 'state', state: party.forUser(base, user?.bannedAt ? null : user) } satisfies ServerMessage);
+  }
+  if (hostSockets.size > 0) {
+    const state = party.hostState(base, volume, kiosk.status());
+    for (const ws of hostSockets) send(ws, { type: 'host-state', state } satisfies HostServerMessage);
+  }
+  if (displaySockets.size > 0) {
+    const state = party.displayState(base);
+    for (const ws of displaySockets) send(ws, { type: 'display-state', state } satisfies DisplayServerMessage);
+  }
+}
+
+party.on('changed', scheduleBroadcast);
+kiosk.on('changed', scheduleBroadcast);
+party.on('kicked', (userId) => {
+  for (const [ws, id] of guestSockets) {
+    if (id === userId) {
+      send(ws, { type: 'kicked' } satisfies ServerMessage);
+      ws.close();
+    }
+  }
+});
+
+// ---------- http ----------
+
+await app.register(cookie);
+await app.register(multipart);
+await app.register(websocket);
+
+const hasWebBuild = existsSync(join(config.webDistDir, 'index.html'));
+await app.register(fastifyStatic, {
+  root: hasWebBuild ? config.webDistDir : config.mediaDir,
+  wildcard: false,
+  serve: hasWebBuild,
+});
+
+registerRoutes(app, { party, config, ytdlp, tidal, kiosk, refreshVolume });
+
+app.register(async (ws) => {
+  ws.get('/ws', { websocket: true }, (socket, req) => {
+    const user = currentUser(req, party);
+    guestSockets.set(socket, user?.id ?? null);
+    if (user) party.setOnline(user.id, 1);
+    send(socket, { type: 'state', state: party.forUser(party.buildBase(), user) } satisfies ServerMessage);
+    socket.on('close', () => {
+      guestSockets.delete(socket);
+      if (user) party.setOnline(user.id, -1);
+    });
+  });
+
+  ws.get('/ws/host', { websocket: true }, (socket, req) => {
+    if (!isLoopback(req)) {
+      socket.close(4003, 'Host controls are only available on the laptop.');
+      return;
+    }
+    hostSockets.add(socket);
+    void refreshVolume();
+    void kiosk.refreshScreens().then(scheduleBroadcast);
+    send(socket, {
+      type: 'host-state',
+      state: party.hostState(party.buildBase(), volume, kiosk.status()),
+    } satisfies HostServerMessage);
+    socket.on('close', () => hostSockets.delete(socket));
+  });
+
+  // The TV/kiosk display: public party info only, and it doesn't count as a guest.
+  ws.get('/ws/display', { websocket: true }, (socket, req) => {
+    displaySockets.add(socket);
+    // The kiosk browser we launched identifies itself, so we can tell when its window is gone.
+    const isKiosk = isLoopback(req) && new URL(req.url, 'http://x').searchParams.get('kiosk') === '1';
+    if (isKiosk) kiosk.pageConnection(1);
+    send(socket, { type: 'display-state', state: party.displayState(party.buildBase()) } satisfies DisplayServerMessage);
+    socket.on('close', () => {
+      displaySockets.delete(socket);
+      if (isKiosk) kiosk.pageConnection(-1);
+    });
+  });
+});
+
+// Single-page app: serve index.html for client routes like /host.
+app.setNotFoundHandler((req, reply) => {
+  if (req.method === 'GET' && hasWebBuild && !req.url.startsWith('/api/') && !req.url.startsWith('/ws')) {
+    return reply.sendFile('index.html');
+  }
+  return reply.status(404).send({ error: 'Not found' });
+});
+
+// ---------- lifecycle ----------
+
+sources.start();
+queue.init();
+playback.init();
+const timers = [
+  setInterval(() => void queue.cleanupFiles().catch((err) => log.warn(err, 'cleanup failed')), 10 * 60_000),
+  setInterval(() => {
+    if (hostSockets.size > 0) void refreshVolume();
+  }, 10_000),
+  // Keeps the "active users" count fresh as guests drift away.
+  setInterval(scheduleBroadcast, 60_000),
+];
+
+await app.listen({ port: config.port, host: config.host });
+const urls = lanAddresses().map((ip) => `http://${ip}:${config.publicPort}`);
+log.info(`Guests: ${urls.join('  ') || `http://localhost:${config.publicPort}`}`);
+log.info(`Host:   http://127.0.0.1:${config.publicPort}/host`);
+log.info(`Data:   ${config.dataDir}`);
+if (!hasWebBuild && !config.dev) log.warn('Web UI not built; run `npm run build` first.');
+
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log.info(`${signal} received, shutting down`);
+  timers.forEach(clearInterval);
+  sources.stop();
+  await kiosk.close();
+  await playback.dispose();
+  await app.close();
+  process.exit(0);
+}
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+

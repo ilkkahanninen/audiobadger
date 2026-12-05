@@ -1,0 +1,386 @@
+import { EventEmitter } from 'node:events';
+import { rm } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import { parseLink, type Settings } from '@badger/shared';
+import type { AppConfig } from '../config.ts';
+import type { NewQueueItem, QueueItem, Store, User } from '../db/store.ts';
+import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
+import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
+import { Semaphore } from '../media/proc.ts';
+import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
+import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
+import { spotifyMetadata, tidalMetadata } from '../resolve/providers.ts';
+import type { SourceMonitor } from '../sources.ts';
+
+/** An error whose message is safe and useful to show to the guest. */
+export class UserError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
+export interface AddResult {
+  item: QueueItem;
+  /** The song was already queued. */
+  duplicate: boolean;
+  /** The duplicate request was counted as an upvote. */
+  voted: boolean;
+}
+
+interface Logger {
+  info(obj: unknown, msg?: string): void;
+  warn(obj: unknown, msg?: string): void;
+  error(obj: unknown, msg?: string): void;
+}
+
+/**
+ * Adding songs, voting, and the background work that turns a link into something playable
+ * (yt-dlp downloads, direct downloads, YouTube matches for Spotify/TIDAL).
+ */
+export class QueueService extends EventEmitter<{ changed: [] }> {
+  private readonly downloads = new Semaphore(2);
+  private readonly inFlight = new Set<number>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly config: AppConfig,
+    private readonly ytdlp: YtDlp,
+    private readonly sources: SourceMonitor,
+    private readonly log: Logger,
+  ) {
+    super();
+  }
+
+  /** Resumes downloads interrupted by a restart. */
+  init(): void {
+    for (const item of this.store.listItems(['pending'])) this.startJob(item);
+  }
+
+  // ---------- adding ----------
+
+  async addLink(user: User, link: string): Promise<AddResult> {
+    const settings = this.store.getSettings();
+    this.assertQuota(user, settings);
+
+    let parsed = parseLink(link);
+    if (parsed.kind === 'short') {
+      const shortUrl = parsed.url;
+      parsed = parseLink(await resolveRedirects(shortUrl).catch(() => shortUrl));
+    }
+
+    switch (parsed.kind) {
+      case 'invalid':
+        throw new UserError(parsed.reason);
+      case 'short':
+        throw new UserError('Could not open that short link. Try the full link instead.');
+      case 'collection':
+        throw new UserError(
+          `That's a ${parsed.provider === 'spotify' ? 'Spotify' : 'TIDAL'} ${parsed.collection}, not a song. Share a single song instead.`,
+        );
+      case 'spotify':
+      case 'tidal':
+        return this.addProviderTrack(user, parsed.kind, parsed.trackId, parsed.url, settings);
+      case 'direct':
+        return this.addDirect(user, parsed.url);
+      case 'ytdlp':
+        return this.addYtDlp(user, parsed.url, settings);
+    }
+  }
+
+  /** Adds an uploaded file that has already been written to disk. */
+  async addUpload(user: User, path: string, originalName: string): Promise<QueueItem> {
+    const settings = this.store.getSettings();
+    try {
+      this.assertQuota(user, settings);
+      const meta = await readFileMetadata(path, this.config.mediaDir);
+      this.assertDuration(meta.durationMs, settings);
+      const fromName = titleFromFilename(originalName);
+      const item = this.store.insertItem({
+        userId: user.id,
+        sourceKind: 'upload',
+        sourceRef: `upload:${basename(path)}`,
+        url: null,
+        playKind: 'file',
+        playRef: null,
+        filePath: path,
+        title: meta.title ?? fromName.title,
+        artist: meta.artist ?? fromName.artist,
+        artworkUrl: meta.coverPath ? `/art/${basename(meta.coverPath)}` : null,
+        durationMs: meta.durationMs,
+        status: 'queued',
+        addedAt: Date.now(),
+      });
+      this.changed();
+      return item;
+    } catch (err) {
+      await rm(path, { force: true });
+      if (err instanceof NotAudioError) throw new UserError(err.message);
+      throw err;
+    }
+  }
+
+  private async addProviderTrack(
+    user: User,
+    provider: 'spotify' | 'tidal',
+    trackId: string,
+    url: string,
+    settings: Settings,
+  ): Promise<AddResult> {
+    const sourceRef = `${provider}:track:${trackId}`;
+    const dup = this.handleDuplicate(user, sourceRef);
+    if (dup) return dup;
+
+    const meta = provider === 'spotify' ? await spotifyMetadata(trackId) : await tidalMetadata(trackId);
+    if (!meta) throw new UserError(`Could not find that song on ${provider === 'spotify' ? 'Spotify' : 'TIDAL'}.`);
+    this.assertDuration(meta.durationMs, settings);
+
+    const native = provider === 'tidal' && this.sources.isOk('tidal');
+    if (!native && !settings.youtubeFallback) {
+      throw new UserError(`${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`);
+    }
+    const base: NewQueueItem = {
+      userId: user.id,
+      sourceKind: provider,
+      sourceRef,
+      url,
+      playKind: native ? provider : 'file',
+      playRef: trackId,
+      filePath: null,
+      title: meta.title,
+      artist: meta.artist,
+      artworkUrl: meta.artworkUrl,
+      durationMs: meta.durationMs,
+      status: native ? 'queued' : 'pending',
+      fallback: native ? null : 'youtube',
+      addedAt: Date.now(),
+    };
+    const item = this.store.insertItem(base);
+    if (!native) this.startJob(item);
+    this.changed();
+    return { item, duplicate: false, voted: false };
+  }
+
+  private async addYtDlp(user: User, url: string, settings: Settings): Promise<AddResult> {
+    let info;
+    try {
+      info = await this.ytdlp.resolve(url);
+    } catch (err) {
+      if (err instanceof YtDlpError) throw new UserError(err.message);
+      throw err;
+    }
+    if (info.isLive) throw new UserError('Live streams are not supported.');
+    this.assertDuration(info.durationMs, settings);
+    const dup = this.handleDuplicate(user, info.sourceRef);
+    if (dup) return dup;
+
+    const item = this.store.insertItem({
+      userId: user.id,
+      sourceKind: 'ytdlp',
+      sourceRef: info.sourceRef,
+      url: info.webpageUrl,
+      playKind: 'file',
+      playRef: null,
+      filePath: null,
+      title: info.title,
+      artist: info.artist,
+      artworkUrl: info.artworkUrl,
+      durationMs: info.durationMs,
+      status: 'pending',
+      addedAt: Date.now(),
+    });
+    this.startJob(item);
+    this.changed();
+    return { item, duplicate: false, voted: false };
+  }
+
+  private async addDirect(user: User, url: string): Promise<AddResult> {
+    try {
+      await assertPublicHost(new URL(url));
+    } catch (err) {
+      throw new UserError((err as Error).message);
+    }
+    const dup = this.handleDuplicate(user, url);
+    if (dup) return dup;
+    const name = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? 'audio');
+    const { title, artist } = titleFromFilename(name);
+    const item = this.store.insertItem({
+      userId: user.id,
+      sourceKind: 'direct',
+      sourceRef: url,
+      url,
+      playKind: 'file',
+      playRef: null,
+      filePath: null,
+      title,
+      artist,
+      artworkUrl: null,
+      durationMs: null,
+      status: 'pending',
+      addedAt: Date.now(),
+    });
+    this.startJob(item);
+    this.changed();
+    return { item, duplicate: false, voted: false };
+  }
+
+  private handleDuplicate(user: User, sourceRef: string): AddResult | null {
+    const existing = this.store.findActiveBySourceRef(sourceRef);
+    if (!existing) return null;
+    const voted = existing.userId !== user.id && existing.status !== 'playing';
+    if (voted) {
+      this.store.setVote('votes', existing.id, user.id, true);
+      this.changed();
+    }
+    return { item: existing, duplicate: true, voted };
+  }
+
+  private assertQuota(user: User, settings: Settings): void {
+    if (this.store.countActiveForUser(user.id) >= settings.maxQueuedPerUser) {
+      throw new UserError(
+        `You already have ${settings.maxQueuedPerUser} song${settings.maxQueuedPerUser === 1 ? '' : 's'} in the queue. Wait until one plays.`,
+      );
+    }
+  }
+
+  private assertDuration(durationMs: number | null, settings: Settings): void {
+    if (durationMs !== null && durationMs > settings.maxDurationMin * 60_000) {
+      throw new UserError(`That's too long (max ${settings.maxDurationMin} minutes).`);
+    }
+  }
+
+  // ---------- voting & removal ----------
+
+  vote(user: User, itemId: number, on: boolean): void {
+    const item = this.store.getItem(itemId);
+    if (!item || (item.status !== 'queued' && item.status !== 'pending')) {
+      throw new UserError('That song is no longer in the queue.', 404);
+    }
+    if (item.userId === user.id) throw new UserError("You can't vote for your own song.");
+    this.store.setVote('votes', itemId, user.id, on);
+    this.changed();
+  }
+
+  /** Marks a waiting item removed. Returns the item (caller handles the playing case). */
+  remove(itemId: number): QueueItem {
+    const item = this.store.getItem(itemId);
+    if (!item) throw new UserError('No such song.', 404);
+    if (item.status === 'queued' || item.status === 'pending' || item.status === 'failed') {
+      const updated = this.store.updateItem(itemId, { status: 'removed', endedAt: Date.now() });
+      this.changed();
+      return updated;
+    }
+    return item;
+  }
+
+  // ---------- playback failure handling ----------
+
+  /**
+   * Called by the controller when an item could not be played. Spotify/TIDAL items fall back
+   * to a YouTube match (if enabled); everything else is marked failed.
+   */
+  handlePlayFailure(item: QueueItem, error: Error): void {
+    const settings = this.store.getSettings();
+    if ((item.playKind === 'tidal' || item.playKind === 'spotify') && !item.fallback && settings.youtubeFallback) {
+      this.log.warn({ itemId: item.id, err: error.message }, 'native playback failed, falling back to YouTube');
+      const updated = this.store.updateItem(item.id, {
+        status: 'pending',
+        playKind: 'file',
+        fallback: 'youtube',
+        startedAt: null,
+        error: null,
+      });
+      this.startJob(updated);
+    } else {
+      this.store.updateItem(item.id, { status: 'failed', error: error.message, endedAt: Date.now() });
+    }
+    this.changed();
+  }
+
+  // ---------- background jobs ----------
+
+  private startJob(item: QueueItem): void {
+    if (this.inFlight.has(item.id)) return;
+    this.inFlight.add(item.id);
+    void this.downloads
+      .use(() => this.process(item.id))
+      .catch((err: Error) => {
+        const message =
+          err instanceof UserError || err instanceof YtDlpError || err instanceof DownloadError || err instanceof NotAudioError
+            ? err.message
+            : 'Could not prepare this song.';
+        this.log.warn({ itemId: item.id, err: err.message }, 'preparing item failed');
+        const current = this.store.getItem(item.id);
+        if (current?.status === 'pending') {
+          this.store.updateItem(item.id, { status: 'failed', error: message, endedAt: Date.now() });
+        }
+      })
+      .finally(() => {
+        this.inFlight.delete(item.id);
+        this.changed();
+      });
+  }
+
+  private async process(itemId: number): Promise<void> {
+    const item = this.store.getItem(itemId);
+    if (!item || item.status !== 'pending') return;
+    const settings = this.store.getSettings();
+    const outBase = join(this.config.mediaDir, `item-${item.id}`);
+    const patch: Partial<QueueItem> = {};
+    let filePath: string;
+
+    if (item.fallback === 'youtube') {
+      const target = { title: item.title, artist: item.artist, durationMs: item.durationMs };
+      const results = await this.ytdlp.search(searchQuery(target));
+      const best = pickBestMatch(target, results);
+      if (!best) throw new UserError('No YouTube match found for this song.');
+      this.log.info({ itemId, match: best.title, channel: best.channel }, 'YouTube match');
+      filePath = await this.ytdlp.download(best.url, outBase);
+      patch.durationMs = item.durationMs ?? best.durationMs;
+    } else if (item.sourceKind === 'ytdlp') {
+      filePath = await this.ytdlp.download(item.url!, outBase);
+    } else if (item.sourceKind === 'direct') {
+      const ext = extname(new URL(item.url!).pathname).toLowerCase() || '.audio';
+      filePath = `${outBase}${ext}`;
+      await downloadAudioFile(item.url!, filePath, settings.maxUploadMb * 1_000_000);
+      const meta = await readFileMetadata(filePath, this.config.mediaDir).catch(async (err) => {
+        await rm(filePath, { force: true });
+        throw err;
+      });
+      if (meta.durationMs !== null && meta.durationMs > settings.maxDurationMin * 60_000) {
+        await rm(filePath, { force: true });
+        throw new UserError(`That's too long (max ${settings.maxDurationMin} minutes).`);
+      }
+      if (meta.title) patch.title = meta.title;
+      if (meta.artist) patch.artist = meta.artist;
+      patch.durationMs = meta.durationMs;
+      if (meta.coverPath) patch.artworkUrl = `/art/${basename(meta.coverPath)}`;
+    } else {
+      throw new Error(`Nothing to prepare for ${item.sourceKind}`);
+    }
+
+    // The item may have been removed while downloading.
+    const fresh = this.store.getItem(itemId);
+    if (fresh?.status !== 'pending') {
+      await rm(filePath, { force: true });
+      return;
+    }
+    this.store.updateItem(itemId, { ...patch, filePath, playKind: 'file', status: 'queued' });
+  }
+
+  /** Deletes downloaded/uploaded files of songs that finished more than `ageMs` ago. */
+  async cleanupFiles(ageMs = 60 * 60_000): Promise<void> {
+    for (const item of this.store.finishedItemsWithFiles(Date.now() - ageMs)) {
+      await rm(item.filePath!, { force: true });
+      const localArt = item.artworkUrl?.startsWith('/art/') ?? false;
+      if (localArt) await rm(join(this.config.mediaDir, basename(item.artworkUrl!)), { force: true });
+      this.store.updateItem(item.id, { filePath: null, ...(localArt ? { artworkUrl: null } : {}) });
+    }
+  }
+
+  private changed(): void {
+    this.emit('changed');
+  }
+}

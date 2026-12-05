@@ -1,0 +1,242 @@
+import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import QRCode from 'qrcode';
+import { z } from 'zod';
+import {
+  AUDIO_EXTENSIONS,
+  addLinkSchema,
+  openDisplaySchema,
+  joinSchema,
+  renameSchema,
+  roleSchema,
+  settingsSchema,
+  volumeSchema,
+  voteSchema,
+} from '@badger/shared';
+import type { AppConfig } from '../config.ts';
+import { NicknameTakenError, type User } from '../db/store.ts';
+import type { KioskDisplay } from '../display/kiosk.ts';
+import type { YtDlp } from '../media/ytdlp.ts';
+import type { Party } from '../party.ts';
+import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
+import { setSystemVolume } from '../platform/macos/system-volume.ts';
+import { UserError } from '../queue/queue-service.ts';
+
+export const COOKIE = 'ba_device';
+const ONE_YEAR_S = 365 * 24 * 3600;
+
+export interface RouteDeps {
+  party: Party;
+  config: AppConfig;
+  ytdlp: YtDlp;
+  tidal: TidalDesktopAdapter;
+  kiosk: KioskDisplay;
+  refreshVolume: () => Promise<void>;
+}
+
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+
+/** True only for requests made on the laptop itself (also through the dev proxy). */
+export function isLoopback(req: FastifyRequest): boolean {
+  const loop = (ip: string) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (!loop(req.socket.remoteAddress ?? '')) return false;
+  const xff = req.headers['x-forwarded-for'];
+  if (!xff) return true;
+  return String(xff)
+    .split(',')
+    .every((ip) => loop(ip.trim()));
+}
+
+export function currentUser(req: FastifyRequest, party: Party): User | null {
+  return party.authenticate(req.cookies[COOKIE]);
+}
+
+function requireUser(req: FastifyRequest, party: Party): User {
+  const user = currentUser(req, party);
+  if (!user) throw new UserError('Join the party first.', 401);
+  party.touch(user);
+  return user;
+}
+
+export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
+  const { party, config } = deps;
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof UserError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof NicknameTakenError) return reply.status(409).send({ error: err.message });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: err.issues[0]?.message ?? 'Invalid request' });
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return reply.status(status).send({ error: (err as Error).message });
+    app.log.error(err);
+    return reply.status(500).send({ error: 'Something went wrong.' });
+  });
+
+  // ---------- guest API ----------
+
+  app.get('/api/state', async (req) => {
+    const user = currentUser(req, party);
+    if (user) party.touch(user);
+    return party.forUser(party.buildBase(), user);
+  });
+
+  app.post('/api/join', async (req, reply) => {
+    const { nickname } = joinSchema.parse(req.body);
+    const existing = currentUser(req, party);
+    if (existing) return party.forUser(party.buildBase(), existing);
+    const { user, token } = party.join(nickname);
+    reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', maxAge: ONE_YEAR_S });
+    return party.forUser(party.buildBase(), user);
+  });
+
+  app.post('/api/queue', async (req) => {
+    const user = requireUser(req, party);
+    const { link } = addLinkSchema.parse(req.body);
+    const { item, duplicate, voted } = await party.queue.addLink(user, link);
+    return { itemId: item.id, duplicate, voted, title: item.title };
+  });
+
+  app.post('/api/uploads', async (req) => {
+    const user = requireUser(req, party);
+    const maxBytes = party.buildBase().settings.maxUploadMb * 1_000_000;
+    const file = await req.file({ limits: { fileSize: maxBytes, files: 1 } });
+    if (!file) throw new UserError('No file received.');
+    const ext = extname(file.filename).toLowerCase().slice(1);
+    if (!(AUDIO_EXTENSIONS as readonly string[]).includes(ext) && !file.mimetype.startsWith('audio/')) {
+      file.file.resume();
+      throw new UserError('Only audio files can be uploaded.');
+    }
+    const dest = join(config.uploadsDir, `${randomUUID()}.${ext || 'audio'}`);
+    await pipeline(file.file, createWriteStream(dest));
+    if (file.file.truncated) {
+      await rm(dest, { force: true });
+      throw new UserError(`File is too large (max ${Math.round(maxBytes / 1e6)} MB).`);
+    }
+    const item = await party.queue.addUpload(user, dest, file.filename);
+    return { itemId: item.id, duplicate: false, title: item.title };
+  });
+
+  app.post('/api/queue/:id/vote', async (req) => {
+    const user = requireUser(req, party);
+    const { id } = idParam.parse(req.params);
+    const { vote } = voteSchema.parse(req.body);
+    party.queue.vote(user, id, vote);
+    return { ok: true };
+  });
+
+  app.delete('/api/queue/:id', async (req) => {
+    const user = requireUser(req, party);
+    const { id } = idParam.parse(req.params);
+    await party.removeItem(user, id);
+    return { ok: true };
+  });
+
+  app.post('/api/skip', async (req) => {
+    const user = requireUser(req, party);
+    const { vote } = voteSchema.parse(req.body);
+    await party.skipVote(user, vote);
+    return { ok: true };
+  });
+
+  // Public: the join QR code, only for this server's own guest addresses.
+  app.get('/api/display/qr.svg', async (req, reply) => {
+    const { url } = z.object({ url: z.string().optional() }).parse(req.query);
+    const urls = party.guestUrls();
+    const target = url && urls.includes(url) ? url : urls[0]!;
+    const svg = await QRCode.toString(target, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return reply.type('image/svg+xml').header('cache-control', 'no-cache').send(svg);
+  });
+
+  app.get('/art/:file', async (req, reply) => {
+    const { file } = z.object({ file: z.string().regex(/^[\w.-]+\.(jpg|png|webp)$/) }).parse(req.params);
+    return reply.header('cache-control', 'public, max-age=86400').sendFile(file, config.mediaDir);
+  });
+
+  // ---------- host API (laptop only) ----------
+
+  app.register(async (host) => {
+    host.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
+      if (!isLoopback(req)) return reply.status(403).send({ error: 'Host controls are only available on the laptop.' });
+    });
+
+    host.post('/api/host/pause', async () => {
+      await party.playback.pause();
+      return { ok: true };
+    });
+    host.post('/api/host/play', async () => {
+      await party.playback.resume();
+      return { ok: true };
+    });
+    host.post('/api/host/skip', async () => {
+      await party.playback.skip();
+      return { ok: true };
+    });
+    host.post('/api/host/volume', async (req) => {
+      const { volume } = volumeSchema.parse(req.body);
+      await setSystemVolume(volume);
+      await deps.refreshVolume();
+      return { ok: true };
+    });
+    host.delete('/api/host/queue/:id', async (req) => {
+      const { id } = idParam.parse(req.params);
+      await party.removeItem('host', id);
+      return { ok: true };
+    });
+    host.patch('/api/host/settings', async (req) => {
+      const patch = settingsSchema.partial().parse(req.body);
+      const settings = party.updateSettings(patch);
+      if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined) void party.sources.refresh();
+      return settings;
+    });
+    host.post('/api/host/users/:id/rename', async (req) => {
+      const { id } = idParam.parse(req.params);
+      party.renameUser(id, renameSchema.parse(req.body).nickname);
+      return { ok: true };
+    });
+    host.post('/api/host/users/:id/role', async (req) => {
+      const { id } = idParam.parse(req.params);
+      party.setRole(id, roleSchema.parse(req.body).role);
+      return { ok: true };
+    });
+    host.post('/api/host/users/:id/ban', async (req) => {
+      const { id } = idParam.parse(req.params);
+      party.setBanned(id, z.object({ banned: z.boolean() }).parse(req.body).banned);
+      return { ok: true };
+    });
+    host.post('/api/host/tidal/connect', async () => {
+      await deps.tidal.relaunch();
+      await party.sources.refresh();
+      return { ok: true };
+    });
+    host.post('/api/host/ytdlp/update', async () => {
+      const message = await deps.ytdlp.update();
+      await party.sources.refresh();
+      return { message };
+    });
+    host.post('/api/host/sources/refresh', async () => party.sources.refresh());
+    host.post('/api/host/display/open', async (req) => {
+      const { screenId, joinUrl } = openDisplaySchema.parse(req.body);
+      const join = joinUrl && party.guestUrls().includes(joinUrl) ? joinUrl : party.guestUrls()[0]!;
+      const url = `http://127.0.0.1:${config.publicPort}/display?kiosk=1&join=${encodeURIComponent(join)}`;
+      try {
+        await deps.kiosk.open({ url, screenId });
+      } catch (err) {
+        throw new UserError((err as Error).message);
+      }
+      return { ok: true };
+    });
+    host.post('/api/host/display/close', async () => {
+      await deps.kiosk.close();
+      return { ok: true };
+    });
+    host.post('/api/host/display/screens', async () => deps.kiosk.refreshScreens());
+    host.get('/api/host/qr', async (req, reply) => {
+      const { url } = z.object({ url: z.string().url() }).parse(req.query);
+      const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+      return reply.type('image/svg+xml').send(svg);
+    });
+  });
+}
