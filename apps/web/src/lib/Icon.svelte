@@ -41,6 +41,12 @@
     },
     screen: { fill: false, d: ['M4.5 4h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 21h8'] },
     upload: { fill: false, d: ['M12 15.5V4', 'M7 8.5 12 4l5 4.5', 'M5 20h14'] },
+    info: { fill: false, d: ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0', 'M12 11v5.25', 'M12 7.75v.01'] },
+    warning: {
+      fill: false,
+      d: ['M10.27 4.1 2.6 17.5A2 2 0 0 0 4.33 20.5h15.34a2 2 0 0 0 1.73-3L13.73 4.1a2 2 0 0 0-3.46 0z', 'M12 9.5v4', 'M12 16.75v.01'],
+    },
+    error: { fill: false, d: ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0', 'M12 7.5v5.25', 'M12 16.25v.01'] },
   } as const;
 
   export type IconName = keyof typeof ICONS;

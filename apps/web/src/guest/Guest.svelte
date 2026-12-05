@@ -72,7 +72,9 @@
 
   <div class="dock">
     {#if toast}
-      <p class="toast" class:error={toast.error} role="status">{toast.text}</p>
+      <p class="toast" class:error={toast.error} role="status">
+        {#if toast.error}<Icon name="error" size={20} />{/if}<span>{toast.text}</span>
+      </p>
     {/if}
     <button class="btn btn-primary add" onclick={() => (adding = true)} disabled={full}>
       {#if full}
@@ -196,17 +198,26 @@
     min-height: 3.25rem;
     font-size: 1.0625rem;
   }
+  /* TIDAL's notification: a raised gray card, dark red for errors. */
   .toast {
     width: 100%;
     max-width: 34rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
     padding: 0.75rem 1rem;
-    border-radius: var(--r-m);
-    background: var(--surface-3);
-    font-weight: 550;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+    border-radius: var(--r-xl);
+    background: var(--toast);
+    color: var(--text);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.4;
+    box-shadow: 0 16px 32px rgb(0 0 0 / 0.65);
   }
   .toast.error {
-    background: var(--danger);
-    color: #fff;
+    background: var(--toast-error);
+  }
+  .toast :global(svg) {
+    flex: none;
   }
 </style>

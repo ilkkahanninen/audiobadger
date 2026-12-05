@@ -7,7 +7,7 @@
 
 :root {
   --bg: #000;
-  --card: #141414; /* cards, notices */
+  --card: #141414; /* cards */
   --surface: #18181b; /* sheets, player bar, raised panels */
   --surface-2: #242429; /* inputs, avatars, artwork placeholder */
   --surface-3: #303036;
@@ -26,10 +26,23 @@
   --danger: #ff4242;
   --danger-soft: rgb(255 66 66 / 0.15);
 
+  /* Notices and toasts, as in TIDAL's banners and notifications. */
+  --info-fill: rgb(255 255 255 / 0.08);
+  --info-line: rgb(255 255 255 / 0.15);
+  --warning: #ff9f40;
+  --warning-fill: #331a00;
+  --warning-line: #592d00;
+  --error: #cc0023;
+  --error-fill: #330009;
+  --error-line: #59000f;
+  --toast: #303036;
+  --toast-error: #4c0618;
+
   --r-xs: 4px;
   --r-s: 6px;
   --r-m: 8px;
   --r-l: 12px;
+  --r-xl: 16px;
   --pill: 1000px;
 
   --edge: max(1rem, env(safe-area-inset-left));
@@ -339,21 +352,6 @@ input[type='range']::-moz-range-thumb {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-2);
-}
-
-/* Inline notice: alerts, failed songs. */
-.notice {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--r-m);
-  background: var(--card);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-.notice.error {
-  color: var(--text);
-  box-shadow: inset 3px 0 0 var(--danger);
 }
 
 /* Passwords: a monospace font tells apart 0 and O, l and I and 1. */

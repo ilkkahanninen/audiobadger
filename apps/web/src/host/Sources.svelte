@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SourceHealth } from '@badger/shared';
   import { api } from '../lib/api';
+  import Notice from '../lib/Notice.svelte';
 
   let { sources, onError }: { sources: SourceHealth[]; onError: (msg: string) => void } = $props();
   let busy = $state<string | null>(null);
@@ -67,7 +68,7 @@
     </li>
   {/each}
 </ul>
-{#if message}<p class="notice message" role="status">{message}</p>{/if}
+{#if message}<div class="message"><Notice role="status">{message}</Notice></div>{/if}
 <div class="footer">
   <button class="btn btn-small" disabled={!!busy} onclick={() => run('refresh', () => api.post('/api/host/sources/refresh'))}>
     Check again

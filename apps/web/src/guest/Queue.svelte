@@ -3,6 +3,7 @@
   import { api } from '../lib/api';
   import { clock, sourceLabel } from '../lib/format';
   import Icon from '../lib/Icon.svelte';
+  import Notice from '../lib/Notice.svelte';
   import TrackRow from '../lib/TrackRow.svelte';
 
   let {
@@ -84,9 +85,14 @@
 </script>
 
 {#each failed as f (f.id)}
-  <div class="notice error failed" role="alert">
-    <p><strong>Couldn’t add “{f.title}”.</strong> {f.error}</p>
-    <button class="btn btn-quiet btn-small" onclick={() => dismiss(f.id)}>Dismiss</button>
+  <div class="failed">
+    <Notice tone="error" role="alert">
+      <strong>Couldn’t add “{f.title}”.</strong>
+      {f.error}
+      {#snippet action()}
+        <button class="btn-icon" aria-label="Dismiss" title="Dismiss" onclick={() => dismiss(f.id)}><Icon name="close" /></button>
+      {/snippet}
+    </Notice>
   </div>
 {/each}
 
@@ -181,10 +187,6 @@
   }
   .failed {
     margin: 0.75rem var(--edge) 0;
-  }
-  .failed p {
-    flex: 1;
-    font-size: 0.875rem;
   }
 
   .vote {

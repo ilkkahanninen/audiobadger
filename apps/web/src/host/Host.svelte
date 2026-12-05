@@ -7,6 +7,7 @@
   import Icon, { type IconName } from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
   import Mark from '../lib/Mark.svelte';
+  import Notice from '../lib/Notice.svelte';
   import Progress from '../lib/Progress.svelte';
   import TrackRow from '../lib/TrackRow.svelte';
   import Guests from './Guests.svelte';
@@ -222,10 +223,10 @@
       {/if}
 
       <div class="content">
-        {#if !live.connected}<p class="notice">Connection to the server lost. Reconnecting…</p>{/if}
-        {#if s.playback.alert}<p class="notice">{s.playback.alert}</p>{/if}
-        {#if s.guestPort.error && tab !== 'settings'}<p class="notice">{s.guestPort.error}</p>{/if}
-        {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+        {#if !live.connected}<Notice tone="warning">Connection to the server lost. Reconnecting…</Notice>{/if}
+        {#if s.playback.alert}<Notice>{s.playback.alert}</Notice>{/if}
+        {#if s.guestPort.error && tab !== 'settings'}<Notice tone="warning">{s.guestPort.error}</Notice>{/if}
+        {#if error}<Notice tone="error" role="alert">{error}</Notice>{/if}
 
         {#if tab === 'queue'}
           <div class="section-head">
@@ -610,7 +611,7 @@
     flex-direction: column;
     gap: 0.75rem;
   }
-  .content > .notice {
+  .content > :global(.notice) {
     margin: 0 0.75rem;
   }
   .page-head {
