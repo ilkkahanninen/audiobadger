@@ -33,7 +33,7 @@
     opening = false;
   }
 
-  const problems = $derived(s ? s.sources.filter((x) => !x.ok && !x.disabled && x.id !== 'spotify').length : 0);
+  const problems = $derived(s ? s.sources.filter((x) => !x.ok && !x.disabled).length : 0);
 
   async function act(fn: () => Promise<unknown>) {
     error = null;

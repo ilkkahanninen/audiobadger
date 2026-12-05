@@ -3,14 +3,6 @@ import type { SourceHealth } from '@badger/shared';
 import type { YtDlp } from './media/ytdlp.ts';
 import type { PlayerAdapter } from './playback/adapters/types.ts';
 
-const SPOTIFY_HEALTH: SourceHealth = {
-  id: 'spotify',
-  label: 'Spotify',
-  ok: false,
-  detail: 'Not supported yet. Spotify links play via a YouTube match.',
-  incognito: 'unsupported',
-};
-
 /** Periodically checks every playback source and caches the result for the host UI and the queue. */
 export class SourceMonitor extends EventEmitter<{ changed: [] }> {
   private latest: SourceHealth[] = [];
@@ -50,7 +42,7 @@ export class SourceMonitor extends EventEmitter<{ changed: [] }> {
       const yt: SourceHealth = ytVersion
         ? { id: 'ytdlp', label: 'yt-dlp (YouTube, SoundCloud, …)', ok: true, detail: 'Ready (no cookies)', version: ytVersion, incognito: 'on' }
         : { id: 'ytdlp', label: 'yt-dlp (YouTube, SoundCloud, …)', ok: false, detail: 'yt-dlp not found — use "Update yt-dlp" to install it', incognito: 'on' };
-      const next = [...adapterHealth, yt, SPOTIFY_HEALTH];
+      const next = [...adapterHealth, yt];
       const changed = JSON.stringify(next) !== JSON.stringify(this.latest);
       this.latest = next;
       if (changed) this.emit('changed');

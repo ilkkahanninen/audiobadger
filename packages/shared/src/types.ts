@@ -107,6 +107,8 @@ export interface SourceHealth {
   incognito: IncognitoState;
   /** Turned off by the host (not a problem to fix). */
   disabled?: boolean;
+  /** For sources played by a desktop app: whether the app is running. */
+  appRunning?: boolean;
 }
 
 export interface HostUserView extends UserView {
@@ -141,6 +143,7 @@ export const settingsSchema = z.object({
   adderCanSkip: z.boolean(),
   youtubeFallback: z.boolean(),
   normalizeLoudness: z.boolean(),
+  spotifyEnabled: z.boolean(),
   tidalEnabled: z.boolean(),
   tidalDebugPort: z.number().int().min(1024).max(65535),
 });
@@ -156,6 +159,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adderCanSkip: true,
   youtubeFallback: true,
   normalizeLoudness: false,
+  spotifyEnabled: true,
   tidalEnabled: true,
   tidalDebugPort: 9223,
 };

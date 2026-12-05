@@ -15,6 +15,9 @@
 
   function privacy(s: SourceHealth): string {
     if (s.id === 'tidal') return 'TIDAL has no private mode, so plays appear in the logged-in account’s history.';
+    if (s.id === 'spotify') {
+      return 'Plays appear in the account’s listening history unless you start a Private session in Spotify (profile picture → Private session).';
+    }
     return INCOGNITO[s.incognito];
   }
 
@@ -35,8 +38,8 @@
 <ul>
   {#each sources as s (s.id)}
     <li>
-      <span class="status" class:ok={s.ok} class:off={s.disabled || s.id === 'spotify'}>
-        {s.ok ? 'Ready' : s.disabled ? 'Turned off' : s.id === 'spotify' ? 'Not available' : 'Needs attention'}
+      <span class="status" class:ok={s.ok} class:off={s.disabled}>
+        {s.ok ? 'Ready' : s.disabled ? 'Turned off' : 'Needs attention'}
       </span>
       <div class="body">
         <p class="name">{s.label}{s.version ? ` ${s.version}` : ''}</p>
@@ -47,6 +50,10 @@
         {#if s.id === 'tidal' && !s.disabled}
           <button class="btn" disabled={!!busy} onclick={() => run('tidal', () => api.post('/api/host/tidal/connect'))}>
             {busy === 'tidal' ? 'Restarting TIDAL…' : s.ok ? 'Restart TIDAL' : 'Connect TIDAL'}
+          </button>
+        {:else if s.id === 'spotify' && !s.disabled && !s.appRunning}
+          <button class="btn" disabled={!!busy} onclick={() => run('spotify', () => api.post('/api/host/spotify/open'))}>
+            {busy === 'spotify' ? 'Opening Spotify…' : 'Open Spotify'}
           </button>
         {:else if s.id === 'ytdlp'}
           <button class="btn" disabled={!!busy} onclick={() => run('ytdlp', () => api.post('/api/host/ytdlp/update'))}>
@@ -64,6 +71,7 @@
   </button>
   <p class="muted small">
     Connecting TIDAL restarts the TIDAL app so Badger Audio can control it. Turn off Autoplay in TIDAL’s settings.
+    Free Spotify accounts play ads between songs.
   </p>
 </div>
 

@@ -46,9 +46,11 @@ function setup() {
   const queue = new QueueService(store, config, ytdlp, sources, silent);
   const file = new FakeAdapter('file');
   const tidal = new FakeAdapter('tidal');
+  const spotify = new FakeAdapter('spotify');
   const adapters = new Map<PlayKind, PlayerAdapter>([
     ['file', file],
     ['tidal', tidal],
+    ['spotify', spotify],
   ]);
   const playback = new PlaybackController(store, adapters, queue, silent);
   const party = new Party(store, queue, playback, sources, config);
@@ -76,7 +78,7 @@ function setup() {
       addedAt: t++,
       ...extra,
     });
-  return { store, queue, playback, party, file, tidal, user, add };
+  return { store, queue, playback, party, file, tidal, spotify, user, add };
 }
 
 describe('PlaybackController', () => {
@@ -165,6 +167,23 @@ describe('PlaybackController', () => {
     tidal.end(t1.id);
     await vi.waitFor(() => expect(file.played).toEqual([b1.id]));
     expect(tidal.stopped).toBeGreaterThan(0);
+  });
+
+  it('shows notices from the player while a song starts (a Spotify ad) until cleared', async () => {
+    const { playback, spotify, add } = setup();
+    add('alice', 's1', { sourceKind: 'spotify', playKind: 'spotify', playRef: 'abc', filePath: null });
+    let adOver!: () => void;
+    spotify.play = async (item) => {
+      spotify.emit('notice', { itemId: item.id, message: 'Ad playing' });
+      await new Promise<void>((r) => (adOver = r));
+      spotify.emit('notice', { itemId: item.id, message: null });
+    };
+    playback.init();
+    await vi.waitFor(() => expect(playback.alert).toBe('Ad playing'));
+    expect(playback.state).toBe('starting');
+    adOver();
+    await vi.waitFor(() => expect(playback.state).toBe('playing'));
+    expect(playback.alert).toBeNull();
   });
 
   it('removing the playing song advances to the next', async () => {

@@ -63,6 +63,7 @@
       Play Spotify and TIDAL links from YouTube when they can’t be played directly
     </label>
     <label class="check"><input type="checkbox" bind:checked={draft.normalizeLoudness} /> Even out loudness of downloaded songs</label>
+    <label class="check"><input type="checkbox" bind:checked={draft.spotifyEnabled} /> Play Spotify links in the Spotify app</label>
     <label class="check"><input type="checkbox" bind:checked={draft.tidalEnabled} /> Play TIDAL links in the TIDAL app</label>
     <label>TIDAL remote control port <input type="number" min="1024" max="65535" bind:value={draft.tidalDebugPort} /></label>
   </fieldset>

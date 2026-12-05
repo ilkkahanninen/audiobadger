@@ -15,6 +15,7 @@ import { currentUser, isLoopback, registerRoutes } from './http/routes.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
+import { SpotifyDesktopAdapter } from './playback/adapters/spotify-desktop.ts';
 import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
 import type { PlayerAdapter } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
@@ -38,11 +39,13 @@ const ytdlp = new YtDlp(config.binDir);
 // BADGER_MPV_AO=null silences playback (for tests).
 const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : []);
 const tidal = new TidalDesktopAdapter(() => store.getSettings());
+const spotify = new SpotifyDesktopAdapter(() => store.getSettings());
 const adapters = new Map<PlayKind, PlayerAdapter>([
   ['file', mpv],
   ['tidal', tidal],
+  ['spotify', spotify],
 ]);
-const sources = new SourceMonitor(ytdlp, [mpv, tidal]);
+const sources = new SourceMonitor(ytdlp, [mpv, spotify, tidal]);
 const queue = new QueueService(store, config, ytdlp, sources, log);
 const playback = new PlaybackController(store, adapters, queue, log);
 const party = new Party(store, queue, playback, sources, config);
@@ -120,7 +123,7 @@ await app.register(fastifyStatic, {
   serve: hasWebBuild,
 });
 
-registerRoutes(app, { party, config, ytdlp, tidal, kiosk, refreshVolume });
+registerRoutes(app, { party, config, ytdlp, tidal, spotify, kiosk, refreshVolume });
 
 app.register(async (ws) => {
   ws.get('/ws', { websocket: true }, (socket, req) => {

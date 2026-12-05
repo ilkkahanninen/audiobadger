@@ -22,6 +22,7 @@ import { NicknameTakenError, type User } from '../db/store.ts';
 import type { KioskDisplay } from '../display/kiosk.ts';
 import type { YtDlp } from '../media/ytdlp.ts';
 import type { Party } from '../party.ts';
+import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop.ts';
 import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
 import { setSystemVolume } from '../platform/macos/system-volume.ts';
 import { UserError } from '../queue/queue-service.ts';
@@ -34,6 +35,7 @@ export interface RouteDeps {
   config: AppConfig;
   ytdlp: YtDlp;
   tidal: TidalDesktopAdapter;
+  spotify: SpotifyDesktopAdapter;
   kiosk: KioskDisplay;
   refreshVolume: () => Promise<void>;
 }
@@ -188,7 +190,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     host.patch('/api/host/settings', async (req) => {
       const patch = settingsSchema.partial().parse(req.body);
       const settings = party.updateSettings(patch);
-      if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined) void party.sources.refresh();
+      if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined || patch.spotifyEnabled !== undefined) {
+        void party.sources.refresh();
+      }
       return settings;
     });
     host.post('/api/host/users/:id/rename', async (req) => {
@@ -209,6 +213,16 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     host.post('/api/host/tidal/connect', async () => {
       await deps.tidal.relaunch();
       await party.sources.refresh();
+      return { ok: true };
+    });
+    host.post('/api/host/spotify/open', async () => {
+      try {
+        await deps.spotify.open();
+      } catch (err) {
+        throw new UserError((err as Error).message);
+      } finally {
+        await party.sources.refresh();
+      }
       return { ok: true };
     });
     host.post('/api/host/ytdlp/update', async () => {

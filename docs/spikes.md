@@ -31,6 +31,28 @@
 - `window.nativeInterface.playback` exists (`sendPlayerCommand`, ...). It's unused, but could
   replace DOM clicks later.
 
-## Spotify
-- The desktop app isn't installed on this Mac. The adapter is deferred, and Spotify links fall
-  back to a YouTube match.
+## Spotify desktop (1.3.12.2781, free account, 2026-12-05)
+- The app has a scripting dictionary (`sdef /Applications/Spotify.app`): `play track "spotify:track:ID"`,
+  `play`, `pause`, `player state` (`stopped`/`playing`/`paused`), `player position` (seconds,
+  float), and `current track` with `id` (a URI), `name`, `artist` and `duration`. `duration` is in
+  **milliseconds**, although the dictionary says seconds.
+- `play track` works on a free account and playback starts in about 1 s.
+- Use JXA (`osascript -l JavaScript`), not AppleScript:
+  - Compiling an AppleScript that uses an app's terms launches the app, so
+    `if application "Spotify" is running` can't stop it from starting. JXA's
+    `Application('Spotify').running()` doesn't launch it.
+  - AppleScript turns reals into text with the locale's decimal comma (`4,2259…`), but JXA
+    returns JSON.
+  - One call takes about 0.2 s.
+- Arguments after `osascript -l JavaScript -e SCRIPT` reach `function run(argv)`, so URIs never
+  have to be spliced into script text.
+- After a track ends, Spotify plays the next track on its album. The position stops advancing
+  about 1 s before `duration`, then the next track starts. Pausing when within 1 s of the end
+  doesn't audibly cut the song.
+- After `pause`/`play`, `player state` keeps reporting the old state for about 200 ms.
+- Ads (free accounts) are said to show up as a `current track` with a `spotify:ad:` id. This
+  wasn't observed in testing.
+- Private session can't be read or changed through scripting. The menu bar route needs
+  Accessibility permission.
+- `open -g -a /Applications/Spotify.app` starts it in the background. `play track` works right
+  after it accepts commands.

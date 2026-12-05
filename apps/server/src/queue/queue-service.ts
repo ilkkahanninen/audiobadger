@@ -137,7 +137,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     if (!meta) throw new UserError(`Could not find that song on ${provider === 'spotify' ? 'Spotify' : 'TIDAL'}.`);
     this.assertDuration(meta.durationMs, settings);
 
-    const native = provider === 'tidal' && this.sources.isOk('tidal');
+    const native = this.sources.isOk(provider);
     if (!native && !settings.youtubeFallback) {
       throw new UserError(`${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`);
     }

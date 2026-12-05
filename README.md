@@ -21,9 +21,10 @@ add songs and vote on what plays next. The music comes out of the laptop.
 
 ## Requirements
 
-- macOS (TIDAL control and system volume use macOS features)
+- macOS (Spotify and TIDAL control and system volume use macOS features)
 - Node.js 22 or newer
 - Homebrew packages: `brew install mpv ffmpeg yt-dlp`
+- Optional: the Spotify desktop app, logged in (a free account works, with ads)
 - Optional: the TIDAL desktop app, logged in to an account with a subscription
 
 ## Running
@@ -75,7 +76,24 @@ screen. It shows only what guests can already see.
 | YouTube, SoundCloud, other sites | yt-dlp downloads the audio and mpv plays it | Yes: no cookies or accounts are used |
 | Direct file links, uploads | Downloaded/stored, then played with mpv | Yes |
 | TIDAL | The host's **TIDAL desktop app**, remote-controlled | No: TIDAL has no private mode |
-| Spotify | **Not played on Spotify yet.** The song is looked up on YouTube and played from there | Yes |
+| Spotify | The host's **Spotify desktop app**, remote-controlled | Only in a Spotify Private session |
+
+### Spotify
+
+1. Install the Spotify desktop app and log in. Free accounts work, but Spotify plays ads between
+   songs. While an ad plays, the host page says so and the song starts after it. Premium has no ads.
+2. The first time Badger Audio controls Spotify, macOS asks whether the app running it (e.g.
+   Terminal) may control Spotify. Allow it. To get the question out of the way before the party,
+   open Spotify while Badger Audio is running. If you said no, allow it in System Settings →
+   Privacy & Security → Automation.
+3. To keep party songs out of the account's listening history and recommendations, start a
+   **Private session** in Spotify (profile picture → Private session).
+
+If Spotify isn't running, Badger Audio starts it in the background when a Spotify song is up.
+It controls Spotify through the app's scripting interface (`spotify-script.ts`), not its UI,
+so app updates are unlikely to break it. Spotify continues with the rest of the album after a song,
+so Badger Audio pauses it just before the end. When Spotify can't play a song, it's played from
+YouTube instead (this can be turned off in Settings).
 
 ### TIDAL
 
@@ -103,7 +121,7 @@ Instead, the host's own logged-in desktop apps play the music. See `docs/spikes.
 
 ```
 packages/shared   Types and the link parser used by both server and UI
-apps/server       Fastify server: queue, voting, playback adapters (mpv, TIDAL), yt-dlp
+apps/server       Fastify server: queue, voting, playback adapters (mpv, Spotify, TIDAL), yt-dlp
 apps/web          Svelte UI: guest view (/), host view (/host), party screen (/display)
 docs/spikes.md    Findings from the playback experiments
 ```

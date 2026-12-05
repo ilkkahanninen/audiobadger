@@ -13,6 +13,7 @@ interface Logger {
   error(obj: unknown, msg?: string): void;
 }
 
+const PLAYER_NAMES: Record<PlayKind, string> = { file: 'player', tidal: 'TIDAL app', spotify: 'Spotify app' };
 const STALL_TIMEOUT_MS = 20_000;
 const MAX_START_ATTEMPTS = 10;
 
@@ -59,6 +60,11 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         if (!this.isCurrent(adapter, itemId)) return;
         this.log.warn({ itemId, err: error.message }, 'playback error');
         this.enqueue(() => this.finishAndAdvance('failed', error.message));
+      });
+      adapter.on('notice', ({ itemId, message }) => {
+        if (!this.isCurrent(adapter, itemId)) return;
+        this.alert = message;
+        this.emit('changed');
       });
     }
     this.watchdog = setInterval(() => this.checkStall(), 5000);
@@ -236,7 +242,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       changed = true;
     } else if (!e.playing && this.state === 'playing') {
       this.state = 'paused';
-      this.alert = `Paused outside Badger Audio (in the ${adapter.kind === 'tidal' ? 'TIDAL app' : 'player'}).`;
+      this.alert = `Paused outside Badger Audio (in the ${PLAYER_NAMES[adapter.kind]}).`;
       changed = true;
     }
     this.sample(e.positionMs);

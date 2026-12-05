@@ -13,6 +13,8 @@ export interface AdapterEvents {
   progress: [ProgressEvent];
   ended: [{ itemId: number }];
   error: [{ itemId: number; error: Error }];
+  /** Something the host should know about the item, e.g. an ad playing first. `null` clears it. */
+  notice: [{ itemId: number; message: string | null }];
 }
 
 /**
