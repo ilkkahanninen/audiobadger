@@ -143,8 +143,11 @@ TIDAL can't play a track, it's played from YouTube instead (this can be turned o
 While Roon is on, every song plays in the zone:
 
 - **Spotify and TIDAL links** play the same recording from Roon: its library, or a service linked to
-  Roon, like TIDAL or Qobuz. The match is by title and artist, checked when the song is added. If
-  Roon doesn't have it, the song is played from YouTube instead (if that's on in Settings).
+  Roon, like TIDAL or Qobuz. The match is by title and artist, checked when the song is added.
+  Roon's search sometimes answers before its TIDAL results are in, so a song it doesn't find waits
+  ("Getting it ready…") while it's searched for again a few times, for about 10 seconds. Only then
+  is it played from YouTube instead (if that's on in Settings). The server's log lists what Roon
+  returned for songs it didn't find.
 - **Uploads and YouTube songs** are copied into an "AudioBadger" folder in Roon's folder as soon as
   they're queued, with clean tags, on one album called "AudioBadger". Roon adds them to its library
   within seconds. They stay there, and a song added again at a later party is reused. Without

@@ -1,19 +1,24 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { AppConfig } from '../config.ts';
 import { openDb } from '../db/db.ts';
 import { Store } from '../db/store.ts';
 import { YtDlpError, type YtDlp, type YtInfo, type YtSearchResult } from '../media/ytdlp.ts';
 import type { Collection } from '../resolve/collections.ts';
 import { SourceMonitor } from '../sources.ts';
-import { QueueService, UserError } from './queue-service.ts';
+import { QueueService, UserError, type NativeCheck } from './queue-service.ts';
 
 const collections = vi.hoisted(() => ({ spotify: vi.fn(), tidal: vi.fn() }));
 vi.mock('../resolve/collections.ts', () => ({
   spotifyCollection: collections.spotify,
   tidalCollection: collections.tidal,
+}));
+const tidalMetadata = vi.hoisted(() => vi.fn());
+vi.mock('../resolve/providers.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resolve/providers.ts')>()),
+  tidalMetadata,
 }));
 
 const silent = { info() {}, warn() {}, error() {} };
@@ -37,7 +42,7 @@ function song(id: string): YtInfo {
   return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false };
 }
 
-function setup() {
+function setup(nativeCheck: NativeCheck | null = null) {
   const store = new Store(openDb(':memory:'));
   const resolve = vi.fn(async (url: string): Promise<YtInfo | { playlist: Collection }> =>
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
@@ -47,7 +52,7 @@ function setup() {
   const ytdlp = { resolve, download: () => new Promise(() => {}), search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
-  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent);
+  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, nativeCheck, [1, 1, 1]);
   const user = store.createUser('ann', 'hash-ann');
   return { store, queue, resolve, search, user };
 }
@@ -194,5 +199,59 @@ describe('search', () => {
     search.mockRejectedValueOnce(new YtDlpError('HTTP Error 429'));
     await expect(queue.search(user, 'anything')).rejects.toThrow('Searching isn’t working right now. Paste a link instead.');
     await expect(queue.search(user, '   ')).rejects.toThrow(UserError);
+  });
+});
+
+describe('a TIDAL song Roon doesn’t find when it’s added', () => {
+  const LINK = 'https://tidal.com/browse/track/12345';
+  const MISS = 'Roon couldn’t find that song.';
+  tidalMetadata.mockResolvedValue({ title: 'Entropy', artist: 'King Gizzard & The Lizard Wizard', artworkUrl: null, durationMs: 445_000 });
+  /** A Roon that finds the song on the nth search, or never. */
+  const roonFinding = (nth = Infinity) => {
+    const check: Mock<NativeCheck> = vi.fn(async () => (check.mock.calls.length >= nth ? true : MISS));
+    return check;
+  };
+
+  it('waits while Roon is asked again, and plays from TIDAL when it’s found', async () => {
+    const check = roonFinding(3);
+    const { queue, store, search, user } = setup(check);
+    const { item } = await queue.addLink(user, LINK);
+    expect(item).toMatchObject({ status: 'pending', playKind: 'tidal', fallback: null });
+    await vi.waitFor(() => expect(store.getItem(item.id)?.status).toBe('queued'));
+    expect(store.getItem(item.id)).toMatchObject({ playKind: 'tidal', fallback: null });
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('is found on YouTube after the last miss', async () => {
+    const check = roonFinding();
+    const { queue, store, search, user } = setup(check);
+    const { item } = await queue.addLink(user, LINK);
+    await vi.waitFor(() => expect(search).toHaveBeenCalled());
+    expect(check).toHaveBeenCalledTimes(4);
+    expect(store.getItem(item.id)).toMatchObject({ playKind: 'file', fallback: 'youtube' });
+  });
+
+  it('is asked about again before saying no, when YouTube is off', async () => {
+    const { queue, store, user } = setup(roonFinding(2));
+    store.updateSettings({ youtubeFallback: false });
+    const { item } = await queue.addLink(user, LINK);
+    expect(item).toMatchObject({ status: 'queued', playKind: 'tidal', fallback: null });
+
+    const never = setup(roonFinding());
+    never.store.updateSettings({ youtubeFallback: false });
+    await expect(never.queue.addLink(never.user, LINK)).rejects.toThrow(MISS);
+    expect(never.store.listItems(['pending', 'queued'])).toEqual([]);
+  });
+
+  it('isn’t looked for any more once it’s removed', async () => {
+    const check = roonFinding();
+    const { queue, store, search, user } = setup(check);
+    const { item } = await queue.addLink(user, LINK);
+    queue.remove(item.id);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(search).not.toHaveBeenCalled();
+    expect(store.getItem(item.id)).toMatchObject({ status: 'removed', fallback: null });
   });
 });

@@ -21,6 +21,8 @@ export interface RoonTiming {
   resendAfterMs: number;
   /** How long a copied file may take to show up in Roon's library. */
   findTimeoutMs: number;
+  /** Pauses before searching the catalog again: Roon sometimes answers before its TIDAL results are in. */
+  catalogRetryMs: number[];
   tickMs: number;
   /** After pause/resume, zone updates that still show the old state are ignored this long. */
   settleMs: number;
@@ -30,6 +32,7 @@ export interface RoonTiming {
 export const ROON_TIMING: RoonTiming = {
   resendAfterMs: 6_000,
   findTimeoutMs: 45_000,
+  catalogRetryMs: [1_500, 3_000],
   tickMs: 500,
   settleMs: 3_000,
   // Roon's queue holds only our song (Play Now replaces the queue) and Roon Radio is off, so the
@@ -128,9 +131,14 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
     return { ...base, ok: true, version, detail: `Plays in ${zone.name} (${core}). ${files}` };
   }
 
-  /** Whether Roon's catalog has a Spotify or TIDAL song, checked when it's added. */
-  async canFind(target: RoonTarget): Promise<boolean> {
-    return pickTrack(target, await this.client.searchTracks(catalogQuery(target), 'catalog')) !== null;
+  /**
+   * Looks for a Spotify or TIDAL song in Roon's catalog, when it's added: the match, if any, with
+   * what was searched for and what Roon returned, to tell a slow search from a real mismatch.
+   */
+  async find(target: RoonTarget): Promise<{ query: string; match: RoonTrack | null; tracks: RoonTrack[] }> {
+    const query = catalogQuery(target);
+    const tracks = await this.client.searchTracks(query, 'catalog');
+    return { query, match: pickTrack(target, tracks), tracks };
   }
 
   async play(item: QueueItem): Promise<void> {
@@ -250,6 +258,12 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       const target = { title: item.title, artist: item.artist };
       play = () => this.client.playTrack(session.zoneId, catalogQuery(target), 'catalog', (tracks) => pickTrack(target, tracks));
       chosen = await play();
+      for (const pause of this.timing.catalogRetryMs) {
+        if (chosen) break;
+        await sleep(pause);
+        if (session !== this.session) throw new Error('Playback was replaced');
+        chosen = await play();
+      }
       if (!chosen) throw new Error('Roon found no match for this song.');
     }
     session.title = chosen.title;

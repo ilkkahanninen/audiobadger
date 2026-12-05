@@ -48,6 +48,11 @@ export type NativeCheck = (provider: 'spotify' | 'tidal', meta: TrackMetadata) =
 const SEARCH_RESULTS = 12;
 const SEARCH_CACHE_MS = 10 * 60_000;
 const SEARCH_CACHE_SIZE = 100;
+/**
+ * Pauses before asking again whether a Spotify/TIDAL song can play as it is. Roon's search
+ * sometimes answers before its TIDAL results are in, so a miss isn't final at once.
+ */
+const NATIVE_RETRY_MS = [1_500, 3_000, 5_000];
 
 interface Logger {
   info(obj: unknown, msg?: string): void;
@@ -72,6 +77,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     private readonly sources: SourceMonitor,
     private readonly log: Logger,
     private readonly nativeCheck: NativeCheck | null = null,
+    private readonly nativeRetryMs: readonly number[] = NATIVE_RETRY_MS,
   ) {
     super();
   }
@@ -270,17 +276,23 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     if (!meta) throw new UserError(`Could not find that song on ${provider === 'spotify' ? 'Spotify' : 'TIDAL'}.`);
     this.assertDuration(meta.durationMs, settings);
 
-    const check = this.nativeCheck
-      ? await this.nativeCheck(provider, meta)
-      : this.sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`;
+    let check = await this.checkNative(provider, meta);
+    if (check !== true && !settings.youtubeFallback) {
+      // Without YouTube there's nothing to wait for in the background: ask again right away.
+      for (const pause of this.nativeRetryMs) {
+        await sleep(pause);
+        if ((check = await this.checkNative(provider, meta)) === true) break;
+      }
+      if (check !== true) throw new UserError(check);
+    }
     const native = check === true;
-    if (check !== true && !settings.youtubeFallback) throw new UserError(check);
+    // A song that can't play as it is waits while it's checked again; see recheckNative.
     const base: NewQueueItem = {
       userId: user.id,
       sourceKind: provider,
       sourceRef,
       url,
-      playKind: native ? provider : 'file',
+      playKind: provider,
       playRef: trackId,
       filePath: null,
       title: meta.title,
@@ -288,7 +300,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       artworkUrl: meta.artworkUrl,
       durationMs: meta.durationMs,
       status: native ? 'queued' : 'pending',
-      fallback: native ? null : 'youtube',
+      fallback: null,
       addedAt: Date.now(),
     };
     const item = this.store.insertItem(base);
@@ -439,11 +451,50 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
 
   // ---------- background jobs ----------
 
+  private checkNative(provider: 'spotify' | 'tidal', meta: TrackMetadata): Promise<true | string> {
+    return this.nativeCheck
+      ? this.nativeCheck(provider, meta)
+      : Promise.resolve(this.sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`);
+  }
+
+  /**
+   * A Spotify/TIDAL song that couldn't play as it is when added: asks again a few times, then
+   * finds it on YouTube instead. Returns true when there's nothing left to prepare.
+   */
+  private async recheckNative(itemId: number): Promise<boolean> {
+    const item = this.store.getItem(itemId);
+    if (!item || item.status !== 'pending' || item.fallback || (item.sourceKind !== 'spotify' && item.sourceKind !== 'tidal')) {
+      return false;
+    }
+    const provider = item.sourceKind;
+    const meta = { title: item.title, artist: item.artist, artworkUrl: item.artworkUrl, durationMs: item.durationMs };
+    const stillWaiting = () => this.store.getItem(itemId)?.status === 'pending';
+    let check: true | string = 'Not checked yet.';
+    for (const pause of this.nativeRetryMs) {
+      await sleep(pause);
+      if (!stillWaiting()) return true;
+      check = await this.checkNative(provider, meta);
+      if (check === true) {
+        if (!stillWaiting()) return true;
+        this.log.info({ itemId, title: item.title }, 'found for playing as it is, on a retry');
+        this.store.updateItem(itemId, { status: 'queued' });
+        return true;
+      }
+    }
+    if (!stillWaiting()) return true;
+    if (!this.store.getSettings().youtubeFallback) throw new UserError(check);
+    this.log.info({ itemId, title: item.title, reason: check }, 'finding it on YouTube instead');
+    this.store.updateItem(itemId, { playKind: 'file', fallback: 'youtube' });
+    this.changed();
+    return false;
+  }
+
   private startJob(item: QueueItem): void {
     if (this.inFlight.has(item.id)) return;
     this.inFlight.add(item.id);
-    void this.downloads
-      .use(() => this.process(item.id))
+    // Rechecks happen before taking a download slot, so they don't hold up downloads.
+    void this.recheckNative(item.id)
+      .then((done) => (done ? undefined : this.downloads.use(() => this.process(item.id))))
       .catch((err: Error) => {
         const message =
           err instanceof UserError || err instanceof YtDlpError || err instanceof DownloadError || err instanceof NotAudioError
@@ -550,3 +601,5 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
 function tooLong(durationMs: number | null, settings: Settings): string | null {
   return durationMs !== null && durationMs > settings.maxDurationMin * 60_000 ? `Longer than ${settings.maxDurationMin} minutes` : null;
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

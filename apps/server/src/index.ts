@@ -70,7 +70,13 @@ const sources = new SourceMonitor(ytdlp, [roon, mpv, spotify, tidal]);
 const nativeCheck: NativeCheck = async (provider, meta) => {
   if (roon.active) {
     try {
-      return (await roon.canFind(meta)) || 'Roon couldn’t find that song.';
+      const { query, match, tracks } = await roon.find(meta);
+      if (match) return true;
+      log.info(
+        { query, title: meta.title, artist: meta.artist, results: tracks.slice(0, 8).map((t) => `${t.title} — ${t.subtitle}`) },
+        'Roon found no match',
+      );
+      return 'Roon couldn’t find that song.';
     } catch (err) {
       log.warn({ err: (err as Error).message }, 'Roon search failed');
     }

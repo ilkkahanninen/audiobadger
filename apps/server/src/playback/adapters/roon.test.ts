@@ -99,6 +99,7 @@ const library = (status: LibraryStatus = 'ok'): RoonLibraryLike & { ensured: num
 const TIMING: RoonTiming = {
   resendAfterMs: 60,
   findTimeoutMs: 400,
+  catalogRetryMs: [10, 10],
   tickMs: 10,
   settleMs: 200,
   end: { nearEndMs: 0, endedSlackMs: 2_500, startTimeoutMs: 300 },
@@ -196,6 +197,24 @@ describe('RoonAdapter', () => {
     roon.stuck = 5;
     await expect(adapter.play(item())).rejects.toThrow('Roon didn’t start the song.');
     expect(roon.controls).toEqual(['pause']);
+  });
+
+  it('searches again when Roon answers before its TIDAL results are in', async () => {
+    const { roon, adapter } = setup();
+    const search = roon.playTrack.bind(roon);
+    let calls = 0;
+    roon.playTrack = async (...args) => (++calls < 3 ? null : search(...args));
+    await adapter.play(item());
+    expect(calls).toBe(3);
+    expect(roon.plays).toEqual(['Get Lucky (feat. Pharrell Williams and Nile Rodgers)']);
+  });
+
+  it('tells what it searched for and what Roon returned', async () => {
+    const { adapter } = setup();
+    const found = await adapter.find({ title: 'Get Lucky (feat. Pharrell Williams)', artist: 'Daft Punk, Pharrell Williams' });
+    expect(found.query).toBe('Daft Punk Get Lucky');
+    expect(found.match?.title).toBe('Get Lucky (feat. Pharrell Williams and Nile Rodgers)');
+    expect((await adapter.find({ title: 'Something Else', artist: 'Nobody' })).match).toBeNull();
   });
 
   it('fails when Roon has no match', async () => {
