@@ -41,6 +41,8 @@ export interface NowPlayingView extends QueueItemView {
   skipNeeded: number;
   skipVotedByMe: boolean;
   canSkipNow: boolean;
+  /** A song from earlier, playing because the queue is empty (not someone's pick). */
+  filler: boolean;
 }
 
 export interface PartyStateView {
@@ -166,6 +168,8 @@ export const settingsSchema = z.object({
   adderCanSkip: z.boolean(),
   youtubeFallback: z.boolean(),
   normalizeLoudness: z.boolean(),
+  /** When the queue is empty, play random songs that already played; a new song takes over at once. */
+  fillWithPastSongs: z.boolean(),
   spotifyEnabled: z.boolean(),
   tidalEnabled: z.boolean(),
   tidalDebugPort: z.number().int().min(1024).max(65535),
@@ -187,6 +191,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adderCanSkip: true,
   youtubeFallback: true,
   normalizeLoudness: false,
+  fillWithPastSongs: false,
   spotifyEnabled: true,
   tidalEnabled: true,
   tidalDebugPort: 9223,

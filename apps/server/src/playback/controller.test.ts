@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PlayKind, SourceHealth } from '@badger/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../config.ts';
@@ -10,6 +13,7 @@ import { QueueService } from '../queue/queue-service.ts';
 import { SourceMonitor } from '../sources.ts';
 import type { AdapterEvents, PlayerAdapter } from './adapters/types.ts';
 import { PlaybackController } from './controller.ts';
+import { chooseFiller, FillerPicker } from './filler.ts';
 
 class FakeAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
   played: number[] = [];
@@ -37,6 +41,8 @@ class FakeAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
 }
 
 const silent = { info() {}, warn() {}, error() {} };
+/** Lets queued playback work run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 function setup() {
   const store = new Store(openDb(':memory:'));
@@ -52,7 +58,15 @@ function setup() {
     ['tidal', tidal],
     ['spotify', spotify],
   ]);
-  const playback = new PlaybackController(store, adapters, queue, silent);
+  // Songs from earlier: every file exists unless listed in `missing`; `random: 0` picks the oldest.
+  const missing = new Set<string>();
+  const unavailable = new Set<PlayKind>();
+  const fillers = new FillerPicker(store, {
+    canPlay: (kind) => !unavailable.has(kind),
+    fileExists: (path) => !missing.has(path),
+    random: () => 0,
+  });
+  const playback = new PlaybackController(store, adapters, queue, silent, fillers);
   const party = new Party(store, queue, playback, sources, {
     status: () => ({ port: 80, error: null, override: false }),
   });
@@ -80,7 +94,10 @@ function setup() {
       addedAt: t++,
       ...extra,
     });
-  return { store, queue, playback, party, file, tidal, spotify, user, add };
+  /** A song that already played, ending at `endedAt`. */
+  const played = (name: string, title: string, endedAt: number, extra: Partial<QueueItem> = {}) =>
+    store.updateItem(add(name, title).id, { status: 'played', startedAt: endedAt - 180_000, endedAt, ...extra });
+  return { store, queue, playback, party, file, tidal, spotify, user, add, played, missing, unavailable };
 }
 
 describe('PlaybackController', () => {
@@ -218,5 +235,144 @@ describe('PlaybackController', () => {
     const a1 = add('alice', 'a1');
     expect(() => queue.vote(user('alice'), a1.id, true)).toThrow(/own song/);
     queue.vote(user('bob'), a1.id, true);
+  });
+});
+
+describe('songs from earlier', () => {
+  it('plays them when the queue is empty, without changing their history', async () => {
+    const { store, playback, party, file, played } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    const p2 = played('bob', 'p2', 2000);
+    store.updateSettings({ fillWithPastSongs: true });
+    const history = [store.getItem(p1.id), store.getItem(p2.id)];
+    const fairness = store.lastPlayedAtByUser();
+    playback.init();
+
+    // The one heard longest ago comes first, then the other, then round again.
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+    expect(playback.filler).toBe(true);
+    expect(party.forUser(party.buildBase(), null).nowPlaying?.filler).toBe(true);
+    file.end(p1.id);
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, p2.id]));
+    file.end(p2.id);
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, p2.id, p1.id]));
+
+    expect([store.getItem(p1.id), store.getItem(p2.id)]).toEqual(history);
+    expect(store.lastPlayedAtByUser()).toEqual(fairness);
+  });
+
+  it('stops for a guest’s song as soon as it is ready', async () => {
+    const { store, queue, playback, file, played, add } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+
+    // Still downloading: the song from earlier keeps playing.
+    const b1 = add('bob', 'b1', { status: 'pending', filePath: null });
+    queue.emit('changed');
+    await settle();
+    expect(file.played).toEqual([p1.id]);
+    expect(playback.filler).toBe(true);
+
+    store.updateItem(b1.id, { status: 'queued', filePath: '/tmp/b1.mp3' });
+    queue.emit('changed');
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, b1.id]));
+    expect(playback.filler).toBe(false);
+    expect(file.stopped).toBeGreaterThan(0);
+    expect(store.getItem(p1.id)?.status).toBe('played');
+    expect(store.getItem(b1.id)?.status).toBe('playing');
+  });
+
+  it('plays a song added while paused when the host resumes', async () => {
+    const { store, queue, playback, file, played, add } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+    await playback.pause();
+    const b1 = add('bob', 'b1');
+    queue.emit('changed');
+    await settle();
+    expect(file.played).toEqual([p1.id]);
+    await playback.resume();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, b1.id]));
+  });
+
+  it('only uses songs that played to the end and can still play', async () => {
+    const { store, playback, file, played, user, missing, unavailable } = setup();
+    played('alice', 'skipped', 100, { status: 'skipped' });
+    played('mallory', 'banned', 200);
+    store.setBanned(user('mallory').id, true);
+    const gone = played('bob', 'gone', 300);
+    missing.add(gone.filePath!);
+    played('carol', 'spotify', 400, { playKind: 'spotify', playRef: 'abc', filePath: null });
+    unavailable.add('spotify');
+    const ok = played('dave', 'ok', 500);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([ok.id]));
+  });
+
+  it('moves on from one that fails to play, without marking it failed', async () => {
+    const { store, playback, file, played } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    const p2 = played('bob', 'p2', 2000);
+    file.failIds.add(p1.id);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([p2.id]));
+    expect(store.getItem(p1.id)?.status).toBe('played');
+  });
+
+  it('keeps the files of songs that played while it is on', async () => {
+    const { store, queue, played } = setup();
+    const dir = mkdtempSync(join(tmpdir(), 'badger-cleanup-'));
+    const file = (name: string) => {
+      const path = join(dir, name);
+      writeFileSync(path, 'audio');
+      return path;
+    };
+    const kept = played('alice', 'kept', 1000, { filePath: file('kept.mp3') });
+    const skipped = played('bob', 'skipped', 1000, { status: 'skipped', filePath: file('skipped.mp3') });
+    store.updateSettings({ fillWithPastSongs: true });
+    await queue.cleanupFiles(0);
+    expect(existsSync(kept.filePath!)).toBe(true);
+    expect(existsSync(skipped.filePath!)).toBe(false);
+
+    store.updateSettings({ fillWithPastSongs: false });
+    await queue.cleanupFiles(0);
+    expect(existsSync(kept.filePath!)).toBe(false);
+    expect(store.getItem(kept.id)?.filePath).toBeNull();
+  });
+
+  it('goes quiet when the setting is turned off, and starts when it is turned on', async () => {
+    const { store, playback, party, file, played } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    playback.init();
+    await vi.waitFor(() => expect(playback.state).toBe('idle'));
+    expect(file.played).toEqual([]);
+
+    party.updateSettings({ fillWithPastSongs: true });
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+    party.updateSettings({ fillWithPastSongs: false });
+    await vi.waitFor(() => expect(playback.state).toBe('idle'));
+    expect(playback.filler).toBe(false);
+    expect(file.stopped).toBeGreaterThan(0);
+    expect(store.getItem(p1.id)?.status).toBe('played');
+  });
+});
+
+describe('chooseFiller', () => {
+  const songs = [{ id: 'a', heardAt: 30 }, { id: 'b', heardAt: 10 }, { id: 'c', heardAt: 40 }, { id: 'd', heardAt: 20 }];
+
+  it('picks at random among the half heard longest ago', () => {
+    expect(chooseFiller(songs, () => 0)?.id).toBe('b');
+    expect(chooseFiller(songs, () => 0.99)?.id).toBe('d');
+  });
+
+  it('handles one song and none', () => {
+    expect(chooseFiller([songs[0]!], () => 0.5)?.id).toBe('a');
+    expect(chooseFiller([], () => 0)).toBeUndefined();
   });
 });

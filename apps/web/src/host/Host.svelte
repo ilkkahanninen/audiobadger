@@ -75,8 +75,15 @@
     }, 150);
   }
 
-  function pickNote(item: { addedBy: { nickname: string }; fallback: string | null; sourceKind: string; url: string | null }) {
-    return `${item.addedBy.nickname}’s pick · ${item.fallback ? 'YouTube' : sourceLabel(item.sourceKind, item.url)}`;
+  function pickNote(item: {
+    addedBy: { nickname: string };
+    fallback: string | null;
+    sourceKind: string;
+    url: string | null;
+    filler?: boolean;
+  }) {
+    const who = item.filler ? 'From earlier' : `${item.addedBy.nickname}’s pick`;
+    return `${who} · ${item.fallback ? 'YouTube' : sourceLabel(item.sourceKind, item.url)}`;
   }
 </script>
 
@@ -223,7 +230,9 @@
             </p>
           </div>
           {#if s.party.queue.length === 0}
-            <p class="muted empty">The queue is empty.</p>
+            <p class="muted empty">
+              {np?.filler ? 'The queue is empty, so songs from earlier are playing.' : 'The queue is empty.'}
+            </p>
           {:else}
             <div class="tracks">
               <div class="th eyebrow" aria-hidden="true">

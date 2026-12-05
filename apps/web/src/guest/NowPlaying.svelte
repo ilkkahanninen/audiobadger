@@ -30,7 +30,8 @@
       <h1 id="now-title" class="title">{np.title}</h1>
       {#if np.artist}<p class="artist">{np.artist}</p>{/if}
       <p class="pick">
-        {np.mine ? 'Your pick' : `${np.addedBy.nickname}’s pick`} · {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
+        {np.filler ? 'From earlier' : np.mine ? 'Your pick' : `${np.addedBy.nickname}’s pick`} ·
+        {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
       </p>
     </div>
     <div class="progress">

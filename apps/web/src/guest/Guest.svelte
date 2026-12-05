@@ -61,7 +61,13 @@
 
   <main>
     <NowPlaying np={s.nowPlaying} clockOffset={live.clockOffset} onError={(m) => notify(m, true)} />
-    <Queue queue={s.queue} myFailed={s.myFailed} recent={s.recent} onError={(m) => notify(m, true)} />
+    <Queue
+      queue={s.queue}
+      myFailed={s.myFailed}
+      recent={s.recent}
+      filling={!!s.nowPlaying?.filler}
+      onError={(m) => notify(m, true)}
+    />
   </main>
 
   <div class="dock">

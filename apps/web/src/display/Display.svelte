@@ -89,7 +89,8 @@
               <h2>{np.title}</h2>
               {#if np.artist}<p class="artist">{np.artist}</p>{/if}
               <p class="pick">
-                {np.addedBy.nickname}’s pick · {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
+                {np.filler ? 'From earlier' : `${np.addedBy.nickname}’s pick`} ·
+                {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
               </p>
             </div>
           </div>
@@ -143,7 +144,9 @@
       <section class="card next" aria-label="Up next">
         <h3 class="eyebrow">Up next</h3>
         {#if upNext.length === 0}
-          <p class="empty">The queue is empty. Add something!</p>
+          <p class="empty">
+            {np?.filler ? 'Songs from earlier play until someone adds one.' : 'The queue is empty. Add something!'}
+          </p>
         {:else}
           <div class="fit" bind:clientHeight={listHeight}>
             <ol bind:this={listEl}>

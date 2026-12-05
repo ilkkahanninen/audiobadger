@@ -14,6 +14,8 @@ add songs and vote on what plays next. The music comes out of the laptop.
   - A guest can't vote for their own songs.
 - **Skipping:** the current song is skipped once enough guests vote to skip
   (by default half of the active guests, at least 2). Guests can skip their own song right away.
+- **Quiet moments:** optionally, when the queue is empty, songs that already played come back in
+  random order. A song a guest adds takes over right away.
 - **The laptop** is only for setup. It shows a QR code for guests and has playback controls,
   guest management and settings.
 - **The party screen** shows the QR code, what's playing and what's next, full screen with no

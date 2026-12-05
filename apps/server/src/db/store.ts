@@ -232,6 +232,10 @@ export class Store {
     }
   }
 
+  clearVotes(table: 'votes' | 'skip_votes', itemId: number): void {
+    this.db.prepare(`DELETE FROM ${table} WHERE queue_item_id = ?`).run(itemId);
+  }
+
   /** Map of itemId → voter user ids, for the given items. */
   voters(table: 'votes' | 'skip_votes', itemIds: number[]): Map<number, Set<number>> {
     const result = new Map<number, Set<number>>(itemIds.map((id) => [id, new Set()]));

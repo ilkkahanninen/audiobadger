@@ -154,6 +154,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
 
   updateSettings(patch: Partial<Settings>): Settings {
     const next = this.store.updateSettings(patch);
+    this.playback.settingsChanged();
     this.emit('changed');
     return next;
   }
@@ -198,6 +199,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
         skipNeeded: skipThreshold(this.activeUserCount(), s),
         skipVotedByMe: user ? base.skipVoters.has(user.id) : false,
         canSkipNow: user ? this.canSkipNow(user, base.playing) : false,
+        filler: pb.filler,
       };
     }
     return {

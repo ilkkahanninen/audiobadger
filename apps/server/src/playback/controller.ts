@@ -4,6 +4,7 @@ import type { QueueItem, Store } from '../db/store.ts';
 import type { QueueService } from '../queue/queue-service.ts';
 import { selectNext } from '../queue/selector.ts';
 import type { PlayerAdapter, ProgressEvent } from './adapters/types.ts';
+import type { FillerPicker } from './filler.ts';
 
 export type PlaybackState = 'idle' | 'starting' | 'playing' | 'paused';
 
@@ -21,11 +22,17 @@ const MAX_START_ATTEMPTS = 10;
  * Owns "what is playing now". Picks the next song with the selector when the current one
  * ends, is skipped or fails, and drives the matching adapter. All transitions run one at
  * a time through a promise chain so overlapping events can't double-advance the queue.
+ *
+ * When the queue is empty and the setting is on, it plays songs from earlier ("fillers"). A
+ * filler plays its original row again without changing it, so history and fairness are
+ * untouched, and it gives way as soon as a guest's song is ready.
  */
 export class PlaybackController extends EventEmitter<{ changed: [] }> {
   state: PlaybackState = 'idle';
   alert: string | null = null;
   current: QueueItem | null = null;
+  /** The current song is from earlier, playing because the queue is empty. */
+  filler = false;
   positionMs = 0;
   durationMs: number | null = null;
   sampledAt = Date.now();
@@ -36,17 +43,20 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   private lastProgressAt = 0;
   private chain: Promise<void> = Promise.resolve();
   private watchdog: NodeJS.Timeout | null = null;
+  private initialized = false;
 
   constructor(
     private readonly store: Store,
     private readonly adapters: Map<PlayKind, PlayerAdapter>,
     private readonly queue: QueueService,
     private readonly log: Logger,
+    private readonly fillers: FillerPicker | null = null,
   ) {
     super();
   }
 
   init(): void {
+    this.initialized = true;
     // Anything left "playing" by a previous run counts as played.
     for (const item of this.store.listItems(['playing'])) {
       this.store.updateItem(item.id, { status: 'played', endedAt: Date.now() });
@@ -78,9 +88,22 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     for (const adapter of new Set(this.adapters.values())) await adapter.dispose().catch(() => {});
   }
 
-  /** Start playing if idle and something is queued. */
+  /** Start playing if idle and something is queued; a song from earlier gives way to a queued one. */
   kick(): void {
-    if (this.state === 'idle' && !this.hostPaused) this.enqueue(() => this.advanceIfIdle());
+    if (!this.initialized || this.hostPaused) return;
+    if (this.state === 'idle') this.enqueue(() => this.advanceIfIdle());
+    else if (this.filler) this.enqueue(() => this.interruptFiller());
+  }
+
+  /** Settings changed: songs from earlier may start, or stop if that was turned off. */
+  settingsChanged(): void {
+    if (this.filler && !this.fillingEnabled()) {
+      this.enqueue(async () => {
+        if (this.filler && !this.fillingEnabled()) await this.goIdle();
+      });
+    } else {
+      this.kick();
+    }
   }
 
   skip(): Promise<void> {
@@ -108,7 +131,10 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     return this.enqueue(async () => {
       this.hostPaused = false;
       this.alert = null;
-      if (this.adapter && this.current && this.state === 'paused') {
+      if (this.filler && this.hasQueued()) {
+        // A song was added while paused: play it rather than the song from earlier.
+        await this.finishAndAdvance('skipped');
+      } else if (this.adapter && this.current && this.state === 'paused') {
         await this.adapter.resume();
         this.state = 'playing';
         this.lastProgressAt = Date.now();
@@ -148,13 +174,18 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
 
   private async finishAndAdvance(status: 'played' | 'skipped' | 'failed' | 'removed', error?: string): Promise<void> {
     const item = this.current;
-    if (item) {
+    if (item && this.filler) {
+      // The row keeps its original play.
+      if (status === 'failed') this.fillers?.failed(item);
+      this.log.info({ itemId: item.id, title: item.title, status }, 'song from earlier finished');
+    } else if (item) {
       this.store.updateItem(item.id, { status, endedAt: Date.now(), error: error ?? null });
       this.log.info({ itemId: item.id, title: item.title, status }, 'finished');
     }
     if (status !== 'played' && this.adapter) await this.adapter.stop().catch(() => {});
     this.current = null;
     this.adapter = null;
+    this.filler = false;
     this.state = 'idle';
     if (this.hostPaused) {
       this.emit('changed');
@@ -167,7 +198,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     for (let attempt = 0; attempt < MAX_START_ATTEMPTS; attempt++) {
       const candidates = this.store.listItems(['queued']);
       if (candidates.length === 0) {
-        await this.goIdle();
+        await this.playFiller();
         return;
       }
       const votes = this.store.voters('votes', candidates.map((c) => c.id));
@@ -180,36 +211,81 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.queue.handlePlayFailure(next, new Error(`No player for ${next.playKind}`));
         continue;
       }
-      if (this.lastAdapter && this.lastAdapter !== adapter) await this.lastAdapter.stop().catch(() => {});
-
       const item = this.store.updateItem(next.id, { status: 'playing', startedAt: Date.now() });
-      this.current = item;
-      this.adapter = adapter;
-      this.lastAdapter = adapter;
-      this.state = 'starting';
-      this.alert = null;
-      this.durationMs = item.durationMs;
-      this.sample(0);
-      this.emit('changed');
+      const result = await this.start(item, adapter, false);
+      if (result === true) return;
+      this.queue.handlePlayFailure(item, result);
+    }
+    await this.goIdle();
+  }
 
-      try {
-        this.log.info({ itemId: item.id, title: item.title, via: item.playKind }, 'starting');
-        await adapter.play(item);
-        if (this.current?.id !== item.id) return; // replaced meanwhile
+  /** The queue is empty: play a song from earlier if that's on, otherwise go quiet. */
+  private async playFiller(): Promise<void> {
+    if (this.fillers && this.fillingEnabled()) {
+      for (let attempt = 0; attempt < MAX_START_ATTEMPTS; attempt++) {
+        const item = this.fillers.pick();
+        if (!item) break;
+        const adapter = this.adapters.get(item.playKind);
+        if (!adapter) {
+          this.fillers.failed(item);
+          continue;
+        }
+        this.fillers.started(item);
+        // Skip votes from its first play don't count now.
+        this.store.clearVotes('skip_votes', item.id);
+        const result = await this.start(item, adapter, true);
+        if (result === true) return;
+        this.fillers.failed(item);
+      }
+    }
+    await this.goIdle();
+  }
+
+  /** Starts an item: true once it plays, or why it couldn't start. */
+  private async start(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error> {
+    if (this.lastAdapter && this.lastAdapter !== adapter) await this.lastAdapter.stop().catch(() => {});
+    this.current = item;
+    this.adapter = adapter;
+    this.lastAdapter = adapter;
+    this.filler = filler;
+    this.state = 'starting';
+    this.alert = null;
+    this.durationMs = item.durationMs;
+    this.sample(0);
+    this.emit('changed');
+
+    try {
+      this.log.info({ itemId: item.id, title: item.title, via: item.playKind, filler }, 'starting');
+      await adapter.play(item);
+      if (this.current?.id === item.id) {
         this.state = 'playing';
         this.lastProgressAt = Date.now();
         this.sample(0);
         this.emit('changed');
-        return;
-      } catch (err) {
-        this.log.warn({ itemId: item.id, err: (err as Error).message }, 'could not start playback');
-        this.current = null;
-        this.adapter = null;
-        this.state = 'idle';
-        this.queue.handlePlayFailure(item, err as Error);
       }
+      return true;
+    } catch (err) {
+      this.log.warn({ itemId: item.id, err: (err as Error).message }, 'could not start playback');
+      this.current = null;
+      this.adapter = null;
+      this.filler = false;
+      this.state = 'idle';
+      return err as Error;
     }
-    await this.goIdle();
+  }
+
+  private async interruptFiller(): Promise<void> {
+    if (!this.filler || this.hostPaused || !this.hasQueued()) return;
+    this.log.info({ itemId: this.current?.id }, 'a song is ready, so the song from earlier stops');
+    await this.finishAndAdvance('skipped');
+  }
+
+  private hasQueued(): boolean {
+    return this.store.listItems(['queued']).length > 0;
+  }
+
+  private fillingEnabled(): boolean {
+    return this.store.getSettings().fillWithPastSongs;
   }
 
   private async goIdle(): Promise<void> {
@@ -217,6 +293,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.lastAdapter = null;
     this.current = null;
     this.adapter = null;
+    this.filler = false;
     this.state = 'idle';
     this.sample(0);
     this.emit('changed');

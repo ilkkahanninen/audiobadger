@@ -9,9 +9,16 @@
     queue,
     myFailed,
     recent,
+    filling = false,
     onError,
-  }: { queue: QueueItemView[]; myFailed: QueueItemView[]; recent: QueueItemView[]; onError: (msg: string) => void } =
-    $props();
+  }: {
+    queue: QueueItemView[];
+    myFailed: QueueItemView[];
+    recent: QueueItemView[];
+    /** A song from earlier is playing because the queue is empty. */
+    filling?: boolean;
+    onError: (msg: string) => void;
+  } = $props();
 
   // Optimistic vote state so taps feel instant; cleared when the server state arrives.
   let pendingVotes = $state<Record<number, boolean>>({});
@@ -89,7 +96,11 @@
     {#if queue.length > 0}<span class="eyebrow">{queue.length} {queue.length === 1 ? 'song' : 'songs'}</span>{/if}
   </div>
   {#if queue.length === 0}
-    <p class="empty muted">The queue is empty. The next song is yours to pick.</p>
+    <p class="empty muted">
+      {filling
+        ? 'The queue is empty, so songs from earlier are playing. Add one and it plays right away.'
+        : 'The queue is empty. The next song is yours to pick.'}
+    </p>
   {:else}
     <ol>
       {#each queue as item, i (item.id)}

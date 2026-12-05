@@ -156,6 +156,14 @@
       <input type="checkbox" class="switch" bind:checked={draft.normalizeLoudness} />
     </label>
     <label class="row">
+      <span>When the queue is empty, play songs from earlier</span>
+      <input type="checkbox" class="switch" bind:checked={draft.fillWithPastSongs} />
+    </label>
+    <p class="note">
+      Random songs that already played, until someone adds a song; it then plays right away. Files of songs that
+      played are kept on disk while this is on.
+    </p>
+    <label class="row">
       <span>Play Spotify links in the Spotify app</span>
       <input type="checkbox" class="switch" bind:checked={draft.spotifyEnabled} />
     </label>

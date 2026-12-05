@@ -20,6 +20,7 @@ import { SpotifyDesktopAdapter } from './playback/adapters/spotify-desktop.ts';
 import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
 import type { PlayerAdapter } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
+import { FillerPicker } from './playback/filler.ts';
 import { getSystemVolume } from './platform/macos/system-volume.ts';
 import { QueueService } from './queue/queue-service.ts';
 import { SourceMonitor } from './sources.ts';
@@ -48,7 +49,9 @@ const adapters = new Map<PlayKind, PlayerAdapter>([
 ]);
 const sources = new SourceMonitor(ytdlp, [mpv, spotify, tidal]);
 const queue = new QueueService(store, config, ytdlp, sources, log);
-const playback = new PlaybackController(store, adapters, queue, log);
+// Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app works.
+const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) });
+const playback = new PlaybackController(store, adapters, queue, log, fillers);
 const guestListener = new GuestListener(
   app.server,
   { mainPort: config.port, host: config.host, override: config.guestPortOverride },
@@ -107,6 +110,8 @@ function broadcast(): void {
 
 party.on('changed', scheduleBroadcast);
 kiosk.on('changed', scheduleBroadcast);
+// A source coming back can make songs from earlier playable.
+sources.on('changed', () => playback.kick());
 guestListener.on('changed', scheduleBroadcast);
 party.on('kicked', (userId) => {
   for (const [ws, id] of guestSockets) {

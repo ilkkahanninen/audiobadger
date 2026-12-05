@@ -370,9 +370,14 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     this.store.updateItem(itemId, { ...patch, filePath, playKind: 'file', status: 'queued' });
   }
 
-  /** Deletes downloaded/uploaded files of songs that finished more than `ageMs` ago. */
+  /**
+   * Deletes downloaded/uploaded files of songs that finished more than `ageMs` ago. While songs
+   * from earlier fill silence, files of songs that played are kept for that.
+   */
   async cleanupFiles(ageMs = 60 * 60_000): Promise<void> {
+    const keepPlayed = this.store.getSettings().fillWithPastSongs;
     for (const item of this.store.finishedItemsWithFiles(Date.now() - ageMs)) {
+      if (keepPlayed && item.status === 'played') continue;
       await rm(item.filePath!, { force: true });
       const localArt = item.artworkUrl?.startsWith('/art/') ?? false;
       if (localArt) await rm(join(this.config.mediaDir, basename(item.artworkUrl!)), { force: true });
