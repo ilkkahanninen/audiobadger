@@ -3,7 +3,6 @@
   import Backdrop from '../lib/Backdrop.svelte';
   import Icon from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
-  import Mark from '../lib/Mark.svelte';
   import AddSheet from './AddSheet.svelte';
   import Join from './Join.svelte';
   import NowPlaying from './NowPlaying.svelte';
@@ -34,7 +33,6 @@
 
 {#if live.kicked}
   <main class="message">
-    <Mark size={40} />
     <h1>You’ve left the party.</h1>
     <p class="muted">The host removed you from this party.</p>
   </main>
@@ -46,7 +44,6 @@
   <div class="top" aria-hidden="true"><Backdrop src={s.nowPlaying?.artworkUrl ?? null} /></div>
   <header>
     <div class="brand">
-      <Mark size={18} />
       <span>{s.partyName}</span>
     </div>
     <span class="me">

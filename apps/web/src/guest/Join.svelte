@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { PartyStateView } from '@badger/shared';
   import { api } from '../lib/api';
-  import Mark from '../lib/Mark.svelte';
 
   let { partyName, onJoined }: { partyName: string; onJoined: (state: PartyStateView) => void } = $props();
   let nickname = $state(localStorage.getItem('badger:nickname') ?? '');
@@ -25,7 +24,6 @@
 </script>
 
 <main class="join">
-  <Mark size={56} />
   <h1>{partyName}</h1>
   <p class="lead">Add songs and vote on what plays next.</p>
   <form onsubmit={join}>

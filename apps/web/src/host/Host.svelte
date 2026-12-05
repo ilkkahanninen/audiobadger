@@ -6,7 +6,6 @@
   import { clock, sourceLabel } from '../lib/format';
   import Icon, { type IconName } from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
-  import Mark from '../lib/Mark.svelte';
   import Notice from '../lib/Notice.svelte';
   import Progress from '../lib/Progress.svelte';
   import TrackRow from '../lib/TrackRow.svelte';
@@ -104,7 +103,7 @@
   <div class="app">
     <!-- ---------- sidebar ---------- -->
     <aside class="side">
-      <div class="brand"><Mark size={20} /><span>AudioBadger</span></div>
+      <div class="brand"><span>AudioBadger</span></div>
 
       <section class="join" aria-labelledby="join-heading">
         <p class="eyebrow">Scan to join</p>

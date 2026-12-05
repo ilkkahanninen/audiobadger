@@ -7,7 +7,6 @@
   import Icon from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
   import { lockDown } from '../lib/lockdown';
-  import Mark from '../lib/Mark.svelte';
   import Progress from '../lib/Progress.svelte';
   import TrackRow from '../lib/TrackRow.svelte';
 
@@ -106,7 +105,6 @@
         </div>
       {:else}
         <div class="empty-now">
-          <Mark size={72} />
           <h2>Nothing playing yet.</h2>
           <p class="artist">Scan the code and pick the first song.</p>
         </div>
