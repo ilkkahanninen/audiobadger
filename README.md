@@ -188,3 +188,7 @@ Core logic with tests:
   library stay there.
 - Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
   or make guests co-hosts, who can skip and remove any song.
+
+## License
+
+[MIT](LICENSE)
