@@ -129,9 +129,19 @@ export interface HostUserView extends UserView {
   queued: number;
 }
 
+/** The port in guests' address. */
+export interface GuestPortStatus {
+  port: number;
+  /** Why the port in Settings couldn't be opened; guests use the main port until it can. */
+  error: string | null;
+  /** The port is set by BADGER_PUBLIC_PORT (development), not Settings. */
+  override: boolean;
+}
+
 export interface HostStateView {
   guestUrl: string;
   guestUrls: string[];
+  guestPort: GuestPortStatus;
   wifi: WifiView | null;
   party: PartyStateView;
   users: HostUserView[];
@@ -146,6 +156,8 @@ export interface HostStateView {
 
 export const settingsSchema = z.object({
   partyName: z.string().min(1).max(60),
+  /** Port of guests' address; 80 leaves the number out. The host page stays on the main port. */
+  guestPort: z.number().int().min(1).max(65535),
   maxQueuedPerUser: z.number().int().min(1).max(100),
   maxDurationMin: z.number().int().min(1).max(240),
   maxUploadMb: z.number().int().min(1).max(2000),
@@ -166,6 +178,7 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
   partyName: 'Badger Audio',
+  guestPort: 80,
   maxQueuedPerUser: 3,
   maxDurationMin: 12,
   maxUploadMb: 100,

@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type {
   DisplayStateView,
   DisplayStatus,
+  GuestPortStatus,
   HostStateView,
   HostUserView,
   NowPlayingView,
@@ -12,7 +13,7 @@ import type {
   UserRole,
   UserView,
 } from '@badger/shared';
-import { lanAddresses, type AppConfig } from './config.ts';
+import { lanAddresses } from './config.ts';
 import type { QueueItem, Store, User } from './db/store.ts';
 import type { PlaybackController } from './playback/controller.ts';
 import type { QueueService } from './queue/queue-service.ts';
@@ -51,7 +52,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     readonly queue: QueueService,
     readonly playback: PlaybackController,
     readonly sources: SourceMonitor,
-    private readonly config: AppConfig,
+    private readonly guestPort: { status(): GuestPortStatus },
   ) {
     super();
     queue.on('changed', () => this.emit('changed'));
@@ -215,8 +216,10 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
 
   /** Addresses guests can open, most likely first. */
   guestUrls(): string[] {
-    const urls = lanAddresses().map((ip) => `http://${ip}:${this.config.publicPort}`);
-    return urls.length > 0 ? urls : [`http://localhost:${this.config.publicPort}`];
+    const { port } = this.guestPort.status();
+    const url = (host: string) => (port === 80 ? `http://${host}` : `http://${host}:${port}`);
+    const urls = lanAddresses().map(url);
+    return urls.length > 0 ? urls : [url('localhost')];
   }
 
   displayState(base: BaseState): DisplayStateView {
@@ -245,6 +248,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return {
       guestUrl: guestUrls[0]!,
       guestUrls,
+      guestPort: this.guestPort.status(),
       wifi: wifiView(base.settings),
       party: this.forUser(base, null),
       users,

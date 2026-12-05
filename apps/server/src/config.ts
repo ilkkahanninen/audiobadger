@@ -8,9 +8,12 @@ function defaultDataDir(): string {
 }
 
 export interface AppConfig {
+  /** The main port: the host page, and guests too when the guest port can't be opened. */
   port: number;
-  /** Port guests should use (differs from `port` in dev, where Vite serves the UI). */
-  publicPort: number;
+  /** Port the laptop opens the web UI on: `port`, or Vite's in development. */
+  uiPort: number;
+  /** BADGER_PUBLIC_PORT (development, where Vite serves the UI): guests use it, whatever Settings say. */
+  guestPortOverride: number | null;
   host: string;
   dataDir: string;
   dbPath: string;
@@ -25,9 +28,11 @@ export interface AppConfig {
 export function loadConfig(): AppConfig {
   const dataDir = process.env.BADGER_DATA_DIR ?? defaultDataDir();
   const port = Number(process.env.PORT ?? 8420);
+  const guestPortOverride = process.env.BADGER_PUBLIC_PORT ? Number(process.env.BADGER_PUBLIC_PORT) : null;
   const config: AppConfig = {
     port,
-    publicPort: Number(process.env.BADGER_PUBLIC_PORT ?? port),
+    uiPort: guestPortOverride ?? port,
+    guestPortOverride,
     host: process.env.HOST ?? '0.0.0.0',
     dataDir,
     dbPath: join(dataDir, 'db.sqlite'),

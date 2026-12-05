@@ -27,7 +27,8 @@
   let showWifi = $state(false);
 
   const s = $derived(live.state);
-  const guestUrl = $derived(selectedUrl ?? s?.guestUrl ?? '');
+  // The chosen address, unless it's gone (a network change, or a new guest port).
+  const guestUrl = $derived(selectedUrl && s?.guestUrls.includes(selectedUrl) ? selectedUrl : (s?.guestUrl ?? ''));
   const np = $derived(s?.party.nowPlaying ?? null);
   const display = $derived(s?.display ?? null);
   // Default to an external screen: that's most likely the TV.
@@ -210,6 +211,7 @@
       <div class="content">
         {#if !live.connected}<p class="notice">Connection to the server lost. Reconnecting…</p>{/if}
         {#if s.playback.alert}<p class="notice">{s.playback.alert}</p>{/if}
+        {#if s.guestPort.error && tab !== 'settings'}<p class="notice">{s.guestPort.error}</p>{/if}
         {#if error}<p class="notice error" role="alert">{error}</p>{/if}
 
         {#if tab === 'queue'}
@@ -279,7 +281,7 @@
           <div class="section"><Sources sources={s.sources} onError={(m) => (error = m)} /></div>
         {:else}
           <div class="page-head"><h2>Settings</h2></div>
-          <div class="section"><SettingsForm settings={s.settings} onError={(m) => (error = m)} /></div>
+          <div class="section"><SettingsForm settings={s.settings} guestPort={s.guestPort} onError={(m) => (error = m)} /></div>
         {/if}
       </div>
     </main>

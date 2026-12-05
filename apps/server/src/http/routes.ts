@@ -20,6 +20,7 @@ import {
 import type { AppConfig } from '../config.ts';
 import { NicknameTakenError, type User } from '../db/store.ts';
 import type { KioskDisplay } from '../display/kiosk.ts';
+import type { GuestListener } from './guest-listener.ts';
 import type { YtDlp } from '../media/ytdlp.ts';
 import type { Party } from '../party.ts';
 import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop.ts';
@@ -38,6 +39,7 @@ export interface RouteDeps {
   tidal: TidalDesktopAdapter;
   spotify: SpotifyDesktopAdapter;
   kiosk: KioskDisplay;
+  guestListener: GuestListener;
   refreshVolume: () => Promise<void>;
 }
 
@@ -199,6 +201,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     host.patch('/api/host/settings', async (req) => {
       const patch = settingsSchema.partial().parse(req.body);
       const settings = party.updateSettings(patch);
+      if (patch.guestPort !== undefined) await deps.guestListener.apply(settings.guestPort);
       if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined || patch.spotifyEnabled !== undefined) {
         void party.sources.refresh();
       }
@@ -243,7 +246,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     host.post('/api/host/display/open', async (req) => {
       const { screenId, joinUrl } = openDisplaySchema.parse(req.body);
       const join = joinUrl && party.guestUrls().includes(joinUrl) ? joinUrl : party.guestUrls()[0]!;
-      const url = `http://127.0.0.1:${config.publicPort}/display?kiosk=1&join=${encodeURIComponent(join)}`;
+      const url = `http://127.0.0.1:${config.uiPort}/display?kiosk=1&join=${encodeURIComponent(join)}`;
       try {
         await deps.kiosk.open({ url, screenId });
       } catch (err) {

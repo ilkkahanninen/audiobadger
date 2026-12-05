@@ -40,6 +40,12 @@ npm start        # builds the web UI and starts the server on port 8420
 Open **http://127.0.0.1:8420/host** on the laptop. Guests scan the QR code shown there.
 The first time it runs, macOS asks whether to allow incoming network connections. Allow them.
 
+Guests use port 80, so their address has no port number (like `http://192.168.1.20`). Change it
+in Settings. The host page stays on port 8420. If port 80 can't be opened, because another app
+uses it, guests use port 8420 and the host page says why. Badger Audio keeps trying port 80 every
+30 seconds. macOS lets normal users open port 80 only when listening on all addresses, which is
+the default (`HOST=0.0.0.0`).
+
 For development, run `npm run dev`. The server runs with auto-reload and the UI is served by Vite
 on port 5173, so open http://127.0.0.1:5173/host. Run `npm test` for the unit and integration tests.
 
@@ -47,7 +53,8 @@ Settings (environment variables):
 
 | Variable | Default | |
 |---|---|---|
-| `PORT` | `8420` | HTTP port |
+| `PORT` | `8420` | HTTP port of the host page (guests use the port in Settings, 80 by default) |
+| `HOST` | `0.0.0.0` | Address to listen on |
 | `BADGER_DATA_DIR` | `~/Library/Application Support/BadgerAudio` | Database, downloads, uploads |
 | `BADGER_MPV_AO` | none | e.g. `null` to silence playback while testing |
 

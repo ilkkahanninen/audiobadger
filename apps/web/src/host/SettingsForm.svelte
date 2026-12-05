@@ -1,8 +1,12 @@
 <script lang="ts">
-  import type { Settings } from '@badger/shared';
+  import type { GuestPortStatus, Settings } from '@badger/shared';
   import { api } from '../lib/api';
 
-  let { settings, onError }: { settings: Settings; onError: (msg: string) => void } = $props();
+  let {
+    settings,
+    guestPort,
+    onError,
+  }: { settings: Settings; guestPort: GuestPortStatus; onError: (msg: string) => void } = $props();
 
   // Edit a copy. Server updates replace it only while the host isn't editing.
   let draft = $state<Settings>({} as Settings);
@@ -40,6 +44,24 @@
   <fieldset>
     <legend>Party</legend>
     <label class="row"><span>Party name</span><input type="text" bind:value={draft.partyName} maxlength="60" required /></label>
+    <label class="row">
+      <span>Port for guests</span>
+      {#if guestPort.override}
+        <input type="number" value={guestPort.port} disabled />
+      {:else}
+        <input type="number" min="1" max="65535" bind:value={draft.guestPort} required />
+      {/if}
+    </label>
+    {#if guestPort.override}
+      <p class="note">Set by <code>BADGER_PUBLIC_PORT</code> while developing.</p>
+    {:else if guestPort.error}
+      <p class="note error" role="alert">{guestPort.error}</p>
+    {:else}
+      <p class="note">
+        With 80, guests’ address has no port number. The host page stays where it is. Guests who already joined
+        have to scan the new code after a change.
+      </p>
+    {/if}
   </fieldset>
 
   <fieldset>
@@ -196,6 +218,15 @@
   .problem {
     padding-top: 0.5rem;
     font-size: 0.875rem;
+  }
+  .note {
+    max-width: 38rem;
+    padding: 0.25rem 0 0.5rem;
+    color: var(--text-2);
+    font-size: 0.8125rem;
+  }
+  .note.error {
+    color: var(--danger);
   }
   small {
     margin-left: 0.25rem;

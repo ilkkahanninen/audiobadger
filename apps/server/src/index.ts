@@ -7,10 +7,11 @@ import websocket from '@fastify/websocket';
 import Fastify, { LogController } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { DisplayServerMessage, HostServerMessage, PlayKind, ServerMessage } from '@badger/shared';
-import { lanAddresses, loadConfig } from './config.ts';
+import { loadConfig } from './config.ts';
 import { openDb } from './db/db.ts';
 import { KioskDisplay } from './display/kiosk.ts';
 import { Store } from './db/store.ts';
+import { GuestListener } from './http/guest-listener.ts';
 import { currentUser, isLoopback, registerRoutes } from './http/routes.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
@@ -48,7 +49,12 @@ const adapters = new Map<PlayKind, PlayerAdapter>([
 const sources = new SourceMonitor(ytdlp, [mpv, spotify, tidal]);
 const queue = new QueueService(store, config, ytdlp, sources, log);
 const playback = new PlaybackController(store, adapters, queue, log);
-const party = new Party(store, queue, playback, sources, config);
+const guestListener = new GuestListener(
+  app.server,
+  { mainPort: config.port, host: config.host, override: config.guestPortOverride },
+  log,
+);
+const party = new Party(store, queue, playback, sources, guestListener);
 const kiosk = new KioskDisplay(config.dataDir, log);
 void kiosk.refreshScreens();
 
@@ -101,6 +107,7 @@ function broadcast(): void {
 
 party.on('changed', scheduleBroadcast);
 kiosk.on('changed', scheduleBroadcast);
+guestListener.on('changed', scheduleBroadcast);
 party.on('kicked', (userId) => {
   for (const [ws, id] of guestSockets) {
     if (id === userId) {
@@ -123,7 +130,7 @@ await app.register(fastifyStatic, {
   serve: hasWebBuild,
 });
 
-registerRoutes(app, { party, config, ytdlp, tidal, spotify, kiosk, refreshVolume });
+registerRoutes(app, { party, config, ytdlp, tidal, spotify, kiosk, guestListener, refreshVolume });
 
 app.register(async (ws) => {
   ws.get('/ws', { websocket: true }, (socket, req) => {
@@ -189,9 +196,9 @@ const timers = [
 ];
 
 await app.listen({ port: config.port, host: config.host });
-const urls = lanAddresses().map((ip) => `http://${ip}:${config.publicPort}`);
-log.info(`Guests: ${urls.join('  ') || `http://localhost:${config.publicPort}`}`);
-log.info(`Host:   http://127.0.0.1:${config.publicPort}/host`);
+await guestListener.apply(store.getSettings().guestPort);
+log.info(`Guests: ${party.guestUrls().join('  ')}`);
+log.info(`Host:   http://127.0.0.1:${config.uiPort}/host`);
 log.info(`Data:   ${config.dataDir}`);
 if (!hasWebBuild && !config.dev) log.warn('Web UI not built; run `npm run build` first.');
 
@@ -204,6 +211,7 @@ async function shutdown(signal: string): Promise<void> {
   sources.stop();
   await kiosk.close();
   await playback.dispose();
+  await guestListener.close();
   await app.close();
   process.exit(0);
 }

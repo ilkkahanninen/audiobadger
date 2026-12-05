@@ -53,7 +53,9 @@ function setup() {
     ['spotify', spotify],
   ]);
   const playback = new PlaybackController(store, adapters, queue, silent);
-  const party = new Party(store, queue, playback, sources, config);
+  const party = new Party(store, queue, playback, sources, {
+    status: () => ({ port: 80, error: null, override: false }),
+  });
 
   let t = 1000;
   const users = new Map<string, User>();
