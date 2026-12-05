@@ -22,9 +22,11 @@ const MAX_START_ATTEMPTS = 10;
  * ends, is skipped or fails, and drives the matching adapter. All transitions run one at
  * a time through a promise chain so overlapping events can't double-advance the queue.
  *
- * When the queue is empty and the setting is on, it plays songs from earlier ("fillers"). A
+ * When the queue runs out and the setting is on, it plays songs from earlier ("fillers"). A
  * filler plays its original row again without changing it, so history and fairness are
- * untouched, and it gives way as soon as a guest's song is ready.
+ * untouched, and it gives way as soon as a guest's song is ready. Starting the app with an
+ * empty queue isn't the queue running out: it stays quiet until a song has played, or the host
+ * presses Play.
  */
 export class PlaybackController extends EventEmitter<{ changed: [] }> {
   state: PlaybackState = 'idle';
@@ -43,6 +45,8 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   private chain: Promise<void> = Promise.resolve();
   private watchdog: NodeJS.Timeout | null = null;
   private initialized = false;
+  /** A silence may be filled with songs from earlier: a guest's song has played, or the host pressed Play. */
+  private mayFill = false;
 
   constructor(
     private readonly store: Store,
@@ -139,6 +143,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.lastProgressAt = Date.now();
         this.sample(this.positionMs);
       } else if (this.state === 'idle') {
+        this.mayFill = true;
         await this.advance();
       }
       this.emit('changed');
@@ -212,15 +217,18 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       }
       const item = this.store.updateItem(next.id, { status: 'playing', startedAt: Date.now() });
       const result = await this.startOrFallBack(item, adapter, false);
-      if (result === true) return;
+      if (result === true) {
+        this.mayFill = true;
+        return;
+      }
       this.queue.handlePlayFailure(item, result);
     }
     await this.goIdle();
   }
 
-  /** The queue is empty: play a song from earlier if that's on, otherwise go quiet. */
+  /** The queue is empty: play a song from earlier if that's on and the queue ran out, otherwise go quiet. */
   private async playFiller(): Promise<void> {
-    if (this.fillers && this.fillingEnabled()) {
+    if (this.fillers && this.mayFill && this.fillingEnabled()) {
       for (let attempt = 0; attempt < MAX_START_ATTEMPTS; attempt++) {
         const item = this.fillers.pick();
         if (!item) break;

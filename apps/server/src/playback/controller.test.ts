@@ -247,6 +247,10 @@ describe('songs from earlier', () => {
     const history = [store.getItem(p1.id), store.getItem(p2.id)];
     const fairness = store.lastPlayedAtByUser();
     playback.init();
+    await settle();
+    // The app just started, so nothing yet. The host presses Play.
+    expect(file.played).toEqual([]);
+    await playback.resume();
 
     // The one heard longest ago comes first, then the other, then round again.
     await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
@@ -261,11 +265,30 @@ describe('songs from earlier', () => {
     expect(store.lastPlayedAtByUser()).toEqual(fairness);
   });
 
+  it('waits for the queue to run out after the app starts', async () => {
+    const { store, queue, playback, file, played, add } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await settle();
+    expect(file.played).toEqual([]);
+    expect(playback.state).toBe('idle');
+
+    const b1 = add('bob', 'b1');
+    queue.emit('changed');
+    await vi.waitFor(() => expect(file.played).toEqual([b1.id]));
+    expect(playback.filler).toBe(false);
+    file.end(b1.id);
+    await vi.waitFor(() => expect(file.played).toEqual([b1.id, p1.id]));
+    expect(playback.filler).toBe(true);
+  });
+
   it('stops for a guest’s song as soon as it is ready', async () => {
     const { store, queue, playback, file, played, add } = setup();
     const p1 = played('alice', 'p1', 1000);
     store.updateSettings({ fillWithPastSongs: true });
     playback.init();
+    await playback.resume();
     await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
 
     // Still downloading: the song from earlier keeps playing.
@@ -289,6 +312,7 @@ describe('songs from earlier', () => {
     const p1 = played('alice', 'p1', 1000);
     store.updateSettings({ fillWithPastSongs: true });
     playback.init();
+    await playback.resume();
     await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
     await playback.pause();
     const b1 = add('bob', 'b1');
@@ -311,6 +335,7 @@ describe('songs from earlier', () => {
     const ok = played('dave', 'ok', 500);
     store.updateSettings({ fillWithPastSongs: true });
     playback.init();
+    await playback.resume();
     await vi.waitFor(() => expect(file.played).toEqual([ok.id]));
   });
 
@@ -321,6 +346,7 @@ describe('songs from earlier', () => {
     file.failIds.add(p1.id);
     store.updateSettings({ fillWithPastSongs: true });
     playback.init();
+    await playback.resume();
     await vi.waitFor(() => expect(file.played).toEqual([p2.id]));
     expect(store.getItem(p1.id)?.status).toBe('played');
   });
@@ -347,14 +373,19 @@ describe('songs from earlier', () => {
   });
 
   it('goes quiet when the setting is turned off, and starts when it is turned on', async () => {
-    const { store, playback, party, file, played } = setup();
+    const { store, queue, playback, party, file, played, add } = setup();
     const p1 = played('alice', 'p1', 1000);
     playback.init();
+    const b1 = add('bob', 'b1');
+    queue.emit('changed');
+    await vi.waitFor(() => expect(file.played).toEqual([b1.id]));
+    file.end(b1.id);
     await vi.waitFor(() => expect(playback.state).toBe('idle'));
-    expect(file.played).toEqual([]);
+    expect(file.played).toEqual([b1.id]);
 
+    // The queue ran out while it was off.
     party.updateSettings({ fillWithPastSongs: true });
-    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+    await vi.waitFor(() => expect(file.played).toEqual([b1.id, p1.id]));
     party.updateSettings({ fillWithPastSongs: false });
     await vi.waitFor(() => expect(playback.state).toBe('idle'));
     expect(playback.filler).toBe(false);
