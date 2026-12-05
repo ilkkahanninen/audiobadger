@@ -18,22 +18,6 @@ Things to work out:
 - **Display:** the guest and party screen views should show that a song is a filler, not
   someone's pick.
 
-## Show Wi-Fi details next to the join QR code
-
-The host enters the Wi-Fi name and password in Settings, and they're shown next to the app's QR
-code on the host page and the party screen. Guests' phones have to be on the same Wi-Fi to reach
-the app.
-
-Things to work out:
-- **Wi-Fi QR code:** also show the standard Wi-Fi QR code (`WIFI:T:WPA;S:<name>;P:<password>;;`,
-  with `\ ; , : "` escaped), so phones can join by scanning. The order is: scan the Wi-Fi code,
-  then the app code. The server already makes QR codes (`/api/host/qr`, `/api/display/qr.svg`).
-- **Settings:** the name, the password and the security type (WPA/WEP/none) in the shared
-  `settingsSchema`. An empty name hides the block.
-- **Privacy:** the party screen's data (`/ws/display`, `DisplayStateView`) is readable by anyone on
-  the network. That's acceptable, since they're already on the Wi-Fi. Keep the password out of
-  the guest view.
-
 ## Configurable guest port, default 80
 
 Make the port guests use configurable, with 80 as the default. Guests then open

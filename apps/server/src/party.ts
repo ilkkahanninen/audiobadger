@@ -20,6 +20,7 @@ import { UserError } from './queue/queue-service.ts';
 import { predictOrder } from './queue/selector.ts';
 import { skipThreshold } from './queue/skip.ts';
 import type { SourceMonitor } from './sources.ts';
+import { wifiView } from './wifi.ts';
 
 const ACTIVE_WINDOW_MS = 10 * 60_000;
 const RECENT_FAILED_MS = 30 * 60_000;
@@ -146,6 +147,10 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     this.emit('changed');
   }
 
+  settings(): Settings {
+    return this.store.getSettings();
+  }
+
   updateSettings(patch: Partial<Settings>): Settings {
     const next = this.store.updateSettings(patch);
     this.emit('changed');
@@ -216,7 +221,13 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
 
   displayState(base: BaseState): DisplayStateView {
     const joinUrls = this.guestUrls();
-    return { party: this.forUser(base, null), joinUrl: joinUrls[0]!, joinUrls, serverTime: Date.now() };
+    return {
+      party: this.forUser(base, null),
+      joinUrl: joinUrls[0]!,
+      joinUrls,
+      wifi: wifiView(base.settings),
+      serverTime: Date.now(),
+    };
   }
 
   hostState(base: BaseState, volume: number | null, display: DisplayStatus): HostStateView {
@@ -234,6 +245,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return {
       guestUrl: guestUrls[0]!,
       guestUrls,
+      wifi: wifiView(base.settings),
       party: this.forUser(base, null),
       users,
       sources: this.sources.current,

@@ -356,6 +356,11 @@ input[type='range']::-moz-range-thumb {
   box-shadow: inset 3px 0 0 var(--danger);
 }
 
+/* Passwords: a monospace font tells apart 0 and O, l and I and 1. */
+.secret {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.95em;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;

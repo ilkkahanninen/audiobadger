@@ -26,6 +26,7 @@ import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop
 import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
 import { setSystemVolume } from '../platform/macos/system-volume.ts';
 import { UserError } from '../queue/queue-service.ts';
+import { wifiQrText } from '../wifi.ts';
 
 export const COOKIE = 'ba_device';
 const ONE_YEAR_S = 365 * 24 * 3600;
@@ -149,6 +150,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const urls = party.guestUrls();
     const target = url && urls.includes(url) ? url : urls[0]!;
     const svg = await QRCode.toString(target, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return reply.type('image/svg+xml').header('cache-control', 'no-cache').send(svg);
+  });
+
+  // Public, like the party screen that shows it (anyone who can load it is already on the Wi-Fi).
+  app.get('/api/display/wifi-qr.svg', async (_req, reply) => {
+    const text = wifiQrText(party.settings());
+    if (!text) return reply.status(404).send({ error: 'No Wi-Fi details have been entered.' });
+    const svg = await QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     return reply.type('image/svg+xml').header('cache-control', 'no-cache').send(svg);
   });
 

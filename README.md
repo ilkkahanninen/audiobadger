@@ -18,6 +18,9 @@ add songs and vote on what plays next. The music comes out of the laptop.
   guest management and settings.
 - **The party screen** shows the QR code, what's playing and what's next, full screen with no
   controls. Put it on a TV or on the laptop itself.
+- **Wi-Fi:** enter the Wi-Fi name and password in Settings and they're shown, with a QR code that
+  phones can join by scanning, next to the join code on the laptop and the party screen. Guests'
+  phones have to be on the same network as the laptop.
 
 ## Requirements
 
@@ -67,7 +70,7 @@ switch away. For a fully locked laptop, use a separate macOS user account with o
 screen.
 
 The party screen is also at `/display` on any device: open it in any browser and click to go full
-screen. It shows only what guests can already see.
+screen. It shows only what guests can already see, plus the Wi-Fi details if you've entered them.
 
 ## How each source plays
 

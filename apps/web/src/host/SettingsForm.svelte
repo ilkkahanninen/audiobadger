@@ -13,6 +13,15 @@
     if (!editing) draft = structuredClone(incoming);
   });
   const dirty = $derived(editing && JSON.stringify(draft) !== JSON.stringify(settings));
+  // A password of the wrong length would make the Wi-Fi QR code fail on guests' phones.
+  const wifiProblem = $derived.by(() => {
+    if (!draft.wifiName?.trim() || draft.wifiSecurity === 'nopass') return null;
+    const n = draft.wifiPassword?.length ?? 0;
+    if (draft.wifiSecurity === 'WPA' && (n < 8 || n > 63)) return 'WPA passwords are 8 to 63 characters.';
+    if (draft.wifiSecurity === 'WEP' && ![5, 10, 13, 26].includes(n))
+      return 'WEP passwords are 5 or 13 characters, or 10 or 26 hex digits.';
+    return null;
+  });
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -31,6 +40,49 @@
   <fieldset>
     <legend>Party</legend>
     <label class="row"><span>Party name</span><input type="text" bind:value={draft.partyName} maxlength="60" required /></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Wi-Fi for guests</legend>
+    <p class="help">
+      Shown with its own QR code next to the join code, here and on the party screen, so guests can get on the
+      Wi-Fi first. Anyone who can see the party screen can read the password. Leave the name empty to hide it.
+    </p>
+    <label class="row">
+      <span>Network name</span>
+      <input
+        type="text"
+        bind:value={draft.wifiName}
+        maxlength="32"
+        placeholder="Not shown"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+    </label>
+    <label class="row">
+      <span>Security</span>
+      <select bind:value={draft.wifiSecurity}>
+        <option value="WPA">WPA / WPA2 / WPA3</option>
+        <option value="WEP">WEP</option>
+        <option value="nopass">None</option>
+      </select>
+    </label>
+    {#if draft.wifiSecurity !== 'nopass'}
+      <label class="row">
+        <span>Password</span>
+        <input
+          type="text"
+          class="secret"
+          bind:value={draft.wifiPassword}
+          maxlength="63"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </label>
+    {/if}
+    {#if wifiProblem}<p class="error problem" role="alert">{wifiProblem}</p>{/if}
   </fieldset>
 
   <fieldset>
@@ -96,7 +148,7 @@
   </fieldset>
 
   <div class="save" class:floating={dirty}>
-    <button class="btn btn-primary" disabled={!dirty}>Save settings</button>
+    <button class="btn btn-primary" disabled={!dirty || !!wifiProblem}>Save settings</button>
     {#if saved}<span class="saved" role="status">Settings saved.</span>{/if}
   </div>
 </form>
@@ -134,6 +186,16 @@
   }
   .row:last-child {
     border-bottom: 0;
+  }
+  .help {
+    max-width: 38rem;
+    margin-bottom: 0.25rem;
+    color: var(--text-2);
+    font-size: 0.875rem;
+  }
+  .problem {
+    padding-top: 0.5rem;
+    font-size: 0.875rem;
   }
   small {
     margin-left: 0.25rem;

@@ -113,13 +113,31 @@
     </main>
 
     <aside class="side">
-      <section class="card join" aria-label="Join the party">
-        <div class="join-text">
+      <section class="card join" class:with-wifi={!!s.wifi} aria-label="Join the party">
+        {#if s.wifi}
+          <!-- Two steps: phones that aren't on the Wi-Fi can't open the party app. -->
           <h1>{s.party.partyName}</h1>
-          <p class="lead">Scan to add songs and vote on what plays next.</p>
-          <p class="url">{joinUrl.replace(/^http:\/\//, '')}</p>
-        </div>
-        <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
+          <div class="steps">
+            <div class="step">
+              <div class="qr"><img src={s.wifi.qrUrl} alt="" /></div>
+              <p class="step-label"><span class="num">1</span>Join the Wi-Fi</p>
+              <p class="value">{s.wifi.name}</p>
+              {#if s.wifi.password}<p class="password">Password <span class="secret">{s.wifi.password}</span></p>{/if}
+            </div>
+            <div class="step">
+              <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
+              <p class="step-label"><span class="num">2</span>Scan to add songs</p>
+              <p class="value">{joinUrl.replace(/^http:\/\//, '')}</p>
+            </div>
+          </div>
+        {:else}
+          <div class="join-text">
+            <h1>{s.party.partyName}</h1>
+            <p class="lead">Scan to add songs and vote on what plays next.</p>
+            <p class="url">{joinUrl.replace(/^http:\/\//, '')}</p>
+          </div>
+          <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
+        {/if}
       </section>
 
       <section class="card next" aria-label="Up next">
@@ -300,6 +318,62 @@
     aspect-ratio: 1;
     image-rendering: pixelated;
   }
+  .join.with-wifi {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2.5vmin;
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3vmin;
+  }
+  .step {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+  }
+  .step .qr {
+    width: 100%;
+    max-width: 30vmin;
+    margin-bottom: 0.75rem;
+  }
+  .step-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text-2);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .num {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 0.875rem;
+    font-weight: 750;
+  }
+  .value {
+    font-size: 1.375rem;
+    font-weight: 650;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  .password {
+    color: var(--text-2);
+    font-size: 1.125rem;
+    overflow-wrap: anywhere;
+  }
+  .password .secret {
+    color: var(--text);
+    font-weight: 650;
+  }
   .next {
     flex: 1;
     min-height: 0;
@@ -367,6 +441,9 @@
   .idle .next {
     flex: none;
   }
+  .idle .step {
+    align-items: center;
+  }
 
   .status {
     position: fixed;
@@ -396,6 +473,9 @@
     }
     .qr {
       width: 24vmin;
+    }
+    .step .qr {
+      max-width: 24vmin;
     }
   }
 </style>

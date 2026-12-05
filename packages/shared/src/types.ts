@@ -61,11 +61,21 @@ export type HostServerMessage = { type: 'host-state'; state: HostStateView };
 
 // ---- Display (TV / kiosk screen) ----
 
+/** The Wi-Fi guests should join, when the host has entered it. Never sent to guests. */
+export interface WifiView {
+  name: string;
+  /** Null for networks without a password. */
+  password: string | null;
+  /** The standard Wi-Fi QR code, which phones join by scanning. Changes when the details do. */
+  qrUrl: string;
+}
+
 export interface DisplayStateView {
   party: PartyStateView;
   /** Default address guests should open; the display may be told to show another one. */
   joinUrl: string;
   joinUrls: string[];
+  wifi: WifiView | null;
   serverTime: number;
 }
 
@@ -122,6 +132,7 @@ export interface HostUserView extends UserView {
 export interface HostStateView {
   guestUrl: string;
   guestUrls: string[];
+  wifi: WifiView | null;
   party: PartyStateView;
   users: HostUserView[];
   sources: SourceHealth[];
@@ -146,6 +157,10 @@ export const settingsSchema = z.object({
   spotifyEnabled: z.boolean(),
   tidalEnabled: z.boolean(),
   tidalDebugPort: z.number().int().min(1024).max(65535),
+  /** Shown with a QR code next to the join code. An empty name hides it. */
+  wifiName: z.string().max(32),
+  wifiPassword: z.string().max(63),
+  wifiSecurity: z.enum(['WPA', 'WEP', 'nopass']),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -162,6 +177,9 @@ export const DEFAULT_SETTINGS: Settings = {
   spotifyEnabled: true,
   tidalEnabled: true,
   tidalDebugPort: 9223,
+  wifiName: '',
+  wifiPassword: '',
+  wifiSecurity: 'WPA',
 };
 
 // ---- Request bodies ----

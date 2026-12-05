@@ -24,6 +24,7 @@
   let volumeDraft = $state<number | null>(null);
   let screenId = $state<number | null>(null);
   let opening = $state(false);
+  let showWifi = $state(false);
 
   const s = $derived(live.state);
   const guestUrl = $derived(selectedUrl ?? s?.guestUrl ?? '');
@@ -93,17 +94,33 @@
       <section class="join" aria-labelledby="join-heading">
         <p class="eyebrow">Scan to join</p>
         <h1 id="join-heading">{s.party.partyName}</h1>
-        <div class="qr"><img src="/api/host/qr?url={encodeURIComponent(guestUrl)}" alt="QR code for {guestUrl}" /></div>
-        <p class="url">{guestUrl.replace(/^http:\/\//, '')}</p>
-        {#if s.guestUrls.length > 1}
-          <label class="field">
-            <span class="eyebrow">Network address</span>
-            <select bind:value={selectedUrl}>
-              {#each s.guestUrls as u}<option value={u}>{u}</option>{/each}
-            </select>
-          </label>
+        {#if s.wifi}
+          <div class="seg" role="group" aria-label="QR code to show">
+            <button type="button" class:on={!showWifi} aria-pressed={!showWifi} onclick={() => (showWifi = false)}>
+              Party app
+            </button>
+            <button type="button" class:on={showWifi} aria-pressed={showWifi} onclick={() => (showWifi = true)}>
+              Wi-Fi
+            </button>
+          </div>
         {/if}
-        <p class="hint optional">Phones must be on the same Wi-Fi as this laptop.</p>
+        {#if s.wifi && showWifi}
+          <div class="qr"><img src={s.wifi.qrUrl} alt="QR code for joining the Wi-Fi network {s.wifi.name}" /></div>
+          <p class="url">{s.wifi.name}</p>
+          {#if s.wifi.password}<p class="hint">Password <span class="secret password">{s.wifi.password}</span></p>{/if}
+        {:else}
+          <div class="qr"><img src="/api/host/qr?url={encodeURIComponent(guestUrl)}" alt="QR code for {guestUrl}" /></div>
+          <p class="url">{guestUrl.replace(/^http:\/\//, '')}</p>
+          {#if s.guestUrls.length > 1}
+            <label class="field">
+              <span class="eyebrow">Network address</span>
+              <select bind:value={selectedUrl}>
+                {#each s.guestUrls as u}<option value={u}>{u}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if !s.wifi}<p class="hint optional">Phones must be on the same Wi-Fi as this laptop.</p>{/if}
+        {/if}
       </section>
 
       <nav class="nav" aria-label="Host sections">
@@ -388,6 +405,33 @@
   .url {
     font-size: 1.0625rem;
     font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .seg {
+    display: flex;
+    align-self: flex-start;
+    gap: 0.125rem;
+    padding: 0.1875rem;
+    border-radius: var(--pill);
+    background: var(--glass);
+  }
+  .seg button {
+    padding: 0.3rem 0.85rem;
+    border-radius: var(--pill);
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .seg button:hover {
+    color: var(--text);
+  }
+  .seg button.on {
+    background: var(--text);
+    color: #101010;
+  }
+  .password {
+    color: var(--text);
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .hint {
