@@ -12,7 +12,7 @@ const ZONE = 'zone-1';
 /** A Roon Core that behaves like the real one: "Play Now" replaces the queue, and the zone stops after the last song. */
 class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implements RoonClient {
   paired = true;
-  coreName = 'Kotipannu';
+  coreName = 'Studio';
   coreVersion = '2.75';
   catalog: RoonTrack[] = [{ title: 'Get Lucky (feat. Pharrell Williams and Nile Rodgers)', subtitle: 'Thomas Bangalter, Daft Punk' }];
   library: RoonTrack[] = [];
@@ -28,7 +28,7 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
       ZONE,
       {
         id: ZONE,
-        name: 'NAD C 3050',
+        name: 'Living Room',
         state: 'stopped',
         nowPlaying: null,
         settings: { loop: 'disabled', shuffle: false, autoRadio: true },
@@ -91,7 +91,7 @@ const library = (status: LibraryStatus = 'ok'): RoonLibraryLike & { ensured: num
     check: async () => status,
     ensure: async (item) => {
       ensured.push(item.id);
-      return { path: `/Volumes/roon/Badger Audio/${item.title}.mp3`, title: item.title, artist: item.artist };
+      return { path: `/Volumes/roon/AudioBadger/${item.title}.mp3`, title: item.title, artist: item.artist };
     },
   };
 };
@@ -160,7 +160,7 @@ describe('RoonAdapter', () => {
     expect(ended).toEqual([1]);
     expect(roon.controls).toEqual([]);
 
-    // Roon Radio comes back once Badger Audio lets go of the zone.
+    // Roon Radio comes back once AudioBadger lets go of the zone.
     await adapter.release();
     expect(roon.settingsChanges.at(-1)).toEqual({ loop: 'disabled', auto_radio: true });
   });
@@ -188,7 +188,7 @@ describe('RoonAdapter', () => {
     roon.stuck = 1;
     await adapter.play(item());
     expect(roon.plays).toHaveLength(2);
-    expect(notices).toEqual(['Waiting for NAD C 3050 to start playing. Roon may be waking it up.', null]);
+    expect(notices).toEqual(['Waiting for Living Room to start playing. Roon may be waking it up.', null]);
   });
 
   it('fails, and keeps quiet, when the song never starts', async () => {
@@ -248,7 +248,7 @@ describe('RoonAdapter', () => {
   it('explains what’s missing on the Music sources page', async () => {
     const { roon, adapter, settings } = setup(library('unreachable'));
     expect((await adapter.health()).detail).toBe(
-      'Plays in NAD C 3050 (Kotipannu). Roon’s folder (/Volumes/roon) can’t be reached, so uploads and YouTube songs play on this Mac.',
+      'Plays in Living Room (Studio). Roon’s folder (/Volumes/roon) can’t be reached, so uploads and YouTube songs play on this Mac.',
     );
     settings.roonZoneId = 'gone';
     expect(await adapter.health()).toMatchObject({ ok: false, detail: expect.stringContaining('the zone isn’t available') });

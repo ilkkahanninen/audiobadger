@@ -46,7 +46,7 @@ describe('RoonLibrary', () => {
     expect(outputFormat('/a/x.WAV')).toMatchObject({ ext: '.flac', audio: ['-c:a', 'flac'] });
     const args = ffmpegArgs('/in.webm', '/cover.jpg', '/out', outputFormat('/in.webm'), { title: 'T', artist: null });
     expect(args).toContain('attached_pic');
-    expect(args).toContain('album=Badger Audio');
+    expect(args).toContain('album=AudioBadger');
     expect(args.some((a) => a.startsWith('artist='))).toBe(false);
   });
 
@@ -64,7 +64,7 @@ describe('RoonLibrary', () => {
     const track = await library.ensure(song({ filePath: input }));
     expect(track.path).toBe(join(roonFolder, FOLDER_NAME, `${fileStem(song())}.m4a`));
     const meta = await parseFile(track.path);
-    expect(meta.common).toMatchObject({ title: 'Morning Ferry', artist: 'Harbor Lights', album: 'Badger Audio', albumArtist: 'Various Artists' });
+    expect(meta.common).toMatchObject({ title: 'Morning Ferry', artist: 'Harbor Lights', album: 'AudioBadger', albumArtist: 'Various Artists' });
     // No leftovers next to it or in the media folder.
     expect(readdirSync(join(roonFolder, FOLDER_NAME))).toHaveLength(1);
     expect(readdirSync(media)).toEqual(['item-7.webm']);

@@ -57,6 +57,10 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // The app was renamed from Badger Audio; a party still named after it gets the new name.
+  `
+  UPDATE settings SET value = '"AudioBadger"' WHERE key = 'partyName' AND value = '"Badger Audio"';
+  `,
 ];
 
 export function openDb(path: string): DB {

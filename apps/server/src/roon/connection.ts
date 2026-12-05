@@ -43,11 +43,11 @@ interface Logger {
 
 type Browse = RoonApiBrowse.Service;
 type Item = RoonApiBrowse.Item & { item_key: string };
-const SESSION = 'badger-audio';
+const SESSION = 'audiobadger';
 
 /**
  * The connection to a Roon Core, as a Roon extension. Finds the Core on the network; the host
- * enables "Badger Audio" once in Roon (Settings → Extensions), and the pairing is kept in
+ * enables "AudioBadger" once in Roon (Settings → Extensions), and the pairing is kept in
  * `statePath`. Roon's browse menus are a single cursor per session, so searches run one at a time.
  */
 export class RoonConnection extends EventEmitter<{ changed: []; zone: [RoonZone] }> implements RoonClient {
@@ -83,10 +83,11 @@ export class RoonConnection extends EventEmitter<{ changed: []; zone: [RoonZone]
     this.discovering = true;
     if (!this.api) {
       this.api = new RoonApi({
+        // From when the app was called Badger Audio. A new id would need enabling in Roon again.
         extension_id: 'com.badgeraudio.jukebox',
-        display_name: 'Badger Audio',
+        display_name: 'AudioBadger',
         display_version: this.version,
-        publisher: 'Badger Audio',
+        publisher: 'AudioBadger',
         email: '',
         log_level: 'none',
         get_persisted_state: () => this.readState(),

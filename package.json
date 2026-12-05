@@ -1,5 +1,5 @@
 {
-  "name": "badgeraudio",
+  "name": "audiobadger",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],

@@ -96,14 +96,14 @@
 {#if !s}
   <main class="loading">
     <p class="muted">
-      {live.connected ? 'Loading…' : 'Connecting… Host controls only work on the laptop running Badger Audio.'}
+      {live.connected ? 'Loading…' : 'Connecting… Host controls only work on the laptop running AudioBadger.'}
     </p>
   </main>
 {:else}
   <div class="app">
     <!-- ---------- sidebar ---------- -->
     <aside class="side">
-      <div class="brand"><Mark size={20} /><span>Badger Audio</span></div>
+      <div class="brand"><Mark size={20} /><span>AudioBadger</span></div>
 
       <section class="join" aria-labelledby="join-heading">
         <p class="eyebrow">Scan to join</p>

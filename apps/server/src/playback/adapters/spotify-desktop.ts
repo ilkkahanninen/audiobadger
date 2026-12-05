@@ -58,7 +58,7 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
       const s = await this.state();
       return s.running
         ? { ...base, ok: true, detail: 'Connected', version, appRunning: true }
-        : { ...base, ok: true, detail: 'Not running. Badger Audio starts it when a Spotify song is up.', version, appRunning: false };
+        : { ...base, ok: true, detail: 'Not running. AudioBadger starts it when a Spotify song is up.', version, appRunning: false };
     } catch (err) {
       return { ...base, ok: false, detail: describeError(err), version };
     }

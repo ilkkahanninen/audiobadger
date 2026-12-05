@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The Badger Audio mark: the badger's stripes. */
+  /** The AudioBadger mark: the badger's stripes. */
   let { size = 20 }: { size?: number } = $props();
 </script>
 

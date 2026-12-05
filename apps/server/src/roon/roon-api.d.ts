@@ -1,4 +1,4 @@
-// Types for the parts of Roon's extension libraries (RoonLabs on GitHub) that Badger Audio uses.
+// Types for the parts of Roon's extension libraries (RoonLabs on GitHub) that AudioBadger uses.
 
 declare module 'node-roon-api' {
   namespace RoonApi {

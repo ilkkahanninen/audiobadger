@@ -40,6 +40,10 @@ const log = app.log;
 // ---------- wiring ----------
 
 const store = new Store(openDb(config.dbPath));
+if (config.dataDirMovedFrom) {
+  store.moveFilePaths(config.dataDirMovedFrom, config.dataDir);
+  log.info(`Moved the data from ${config.dataDirMovedFrom} to ${config.dataDir}`);
+}
 const ytdlp = new YtDlp(config.binDir);
 // BADGER_MPV_AO=null silences playback (for tests).
 const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : []);
@@ -141,7 +145,7 @@ function roonView(): RoonView {
   };
 }
 
-/** Connects to Roon once it's turned on, and gives back zones Badger Audio no longer plays in. */
+/** Connects to Roon once it's turned on, and gives back zones AudioBadger no longer plays in. */
 function syncRoon(): void {
   const s = store.getSettings();
   if (s.roonEnabled) roonConnection.start();

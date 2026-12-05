@@ -1,10 +1,26 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { homedir, networkInterfaces, platform } from 'node:os';
 import { join } from 'node:path';
 
-function defaultDataDir(): string {
-  if (platform() === 'darwin') return join(homedir(), 'Library', 'Application Support', 'BadgerAudio');
-  return join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'badgeraudio');
+function defaultDataDir(): { dir: string; previous: string } {
+  if (platform() === 'darwin') {
+    const base = join(homedir(), 'Library', 'Application Support');
+    return { dir: join(base, 'AudioBadger'), previous: join(base, 'BadgerAudio') };
+  }
+  const base = process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share');
+  return { dir: join(base, 'audiobadger'), previous: join(base, 'badgeraudio') };
+}
+
+/**
+ * The data directory. The app used to be called Badger Audio: its directory is moved to the new
+ * name, and `movedFrom` says where it was, so stored file paths can be updated.
+ */
+function dataDirectory(): { dataDir: string; movedFrom: string | null } {
+  if (process.env.BADGER_DATA_DIR) return { dataDir: process.env.BADGER_DATA_DIR, movedFrom: null };
+  const { dir, previous } = defaultDataDir();
+  if (existsSync(dir) || !existsSync(previous)) return { dataDir: dir, movedFrom: null };
+  renameSync(previous, dir);
+  return { dataDir: dir, movedFrom: previous };
 }
 
 export interface AppConfig {
@@ -16,6 +32,8 @@ export interface AppConfig {
   guestPortOverride: number | null;
   host: string;
   dataDir: string;
+  /** Where the data directory was before it moved to the app's new name, on this start only. */
+  dataDirMovedFrom: string | null;
   dbPath: string;
   mediaDir: string;
   uploadsDir: string;
@@ -26,7 +44,7 @@ export interface AppConfig {
 }
 
 export function loadConfig(): AppConfig {
-  const dataDir = process.env.BADGER_DATA_DIR ?? defaultDataDir();
+  const { dataDir, movedFrom } = dataDirectory();
   const port = Number(process.env.PORT ?? 8420);
   const guestPortOverride = process.env.BADGER_PUBLIC_PORT ? Number(process.env.BADGER_PUBLIC_PORT) : null;
   const config: AppConfig = {
@@ -35,6 +53,7 @@ export function loadConfig(): AppConfig {
     guestPortOverride,
     host: process.env.HOST ?? '0.0.0.0',
     dataDir,
+    dataDirMovedFrom: movedFrom,
     dbPath: join(dataDir, 'db.sqlite'),
     mediaDir: join(dataDir, 'media'),
     uploadsDir: join(dataDir, 'uploads'),

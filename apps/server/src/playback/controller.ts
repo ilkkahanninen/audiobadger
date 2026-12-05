@@ -331,7 +331,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       changed = true;
     } else if (!e.playing && this.state === 'playing') {
       this.state = 'paused';
-      this.alert = `Paused outside Badger Audio (in ${PLAYER_NAMES[adapter.kind]}).`;
+      this.alert = `Paused outside AudioBadger (in ${PLAYER_NAMES[adapter.kind]}).`;
       changed = true;
     }
     this.sample(e.positionMs);

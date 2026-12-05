@@ -192,7 +192,7 @@
       {#if !settings.roonEnabled}
         <p class="note">Save to connect to Roon.</p>
       {:else if !roon.connected}
-        <p class="note">Looking for Roon. The first time, enable “Badger Audio” in Roon’s Settings → Extensions.</p>
+        <p class="note">Looking for Roon. The first time, enable “AudioBadger” in Roon’s Settings → Extensions.</p>
       {/if}
       <label class="row">
         <span>Zone{#if roon.core}<small>on {roon.core}</small>{/if}</span>
@@ -221,7 +221,7 @@
         />
       </label>
       <p class="note">
-        A folder Roon watches, shared to this Mac. Uploads and YouTube songs are copied into a “Badger Audio” folder
+        A folder Roon watches, shared to this Mac. Uploads and YouTube songs are copied into a “AudioBadger” folder
         there and stay in Roon’s library. Without it, they play on this Mac.
       </p>
     {/if}

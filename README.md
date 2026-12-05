@@ -1,4 +1,4 @@
-# Badger Audio
+# AudioBadger
 
 A party jukebox that runs on your laptop. Guests open a web page on their phones,
 add songs and vote on what plays next. The music comes out of the laptop, or a Roon zone.
@@ -47,7 +47,7 @@ The first time it runs, macOS asks whether to allow incoming network connections
 
 Guests use port 80, so their address has no port number (like `http://192.168.1.20`). Change it
 in Settings. The host page stays on port 8420. If port 80 can't be opened, because another app
-uses it, guests use port 8420 and the host page says why. Badger Audio keeps trying port 80 every
+uses it, guests use port 8420 and the host page says why. AudioBadger keeps trying port 80 every
 30 seconds. macOS lets normal users open port 80 only when listening on all addresses, which is
 the default (`HOST=0.0.0.0`).
 
@@ -60,7 +60,7 @@ Settings (environment variables):
 |---|---|---|
 | `PORT` | `8420` | HTTP port of the host page (guests use the port in Settings, 80 by default) |
 | `HOST` | `0.0.0.0` | Address to listen on |
-| `BADGER_DATA_DIR` | `~/Library/Application Support/BadgerAudio` | Database, downloads, uploads |
+| `BADGER_DATA_DIR` | `~/Library/Application Support/AudioBadger` | Database, downloads, uploads (moved from `BadgerAudio` on first start, from when the app was called Badger Audio) |
 | `BADGER_MPV_AO` | none | e.g. `null` to silence playback while testing |
 
 ## Party screen
@@ -98,35 +98,35 @@ screen. It shows only what guests can already see, plus the Wi-Fi details if you
 
 1. Install the Spotify desktop app and log in. Free accounts work, but Spotify plays ads between
    songs. While an ad plays, the host page says so and the song starts after it. Premium has no ads.
-2. The first time Badger Audio controls Spotify, macOS asks whether the app running it (e.g.
+2. The first time AudioBadger controls Spotify, macOS asks whether the app running it (e.g.
    Terminal) may control Spotify. Allow it. To get the question out of the way before the party,
-   open Spotify while Badger Audio is running. If you said no, allow it in System Settings →
+   open Spotify while AudioBadger is running. If you said no, allow it in System Settings →
    Privacy & Security → Automation.
 3. To keep party songs out of the account's listening history and recommendations, start a
    **Private session** in Spotify (profile picture → Private session).
 
-If Spotify isn't running, Badger Audio starts it in the background when a Spotify song is up.
+If Spotify isn't running, AudioBadger starts it in the background when a Spotify song is up.
 It controls Spotify through the app's scripting interface (`spotify-script.ts`), not its UI,
 so app updates are unlikely to break it. Spotify continues with the rest of the album after a song,
-so Badger Audio pauses it just before the end. When Spotify can't play a song, it's played from
+so AudioBadger pauses it just before the end. When Spotify can't play a song, it's played from
 YouTube instead (this can be turned off in Settings).
 
 ### TIDAL
 
 1. On the host page, open **Music sources** and press **Connect TIDAL**. This restarts the TIDAL app
    with remote control enabled (`--remote-debugging-port=9223`, reachable only from the laptop itself).
-2. In TIDAL's settings, turn **Autoplay** off. Badger Audio also pauses TIDAL at the end of each
+2. In TIDAL's settings, turn **Autoplay** off. AudioBadger also pauses TIDAL at the end of each
    track, so nothing extra plays, but the last fraction of a second may get cut.
 
-Badger Audio drives TIDAL through its UI, so a TIDAL app update can break it. Everything that
+AudioBadger drives TIDAL through its UI, so a TIDAL app update can break it. Everything that
 depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
 TIDAL can't play a track, it's played from YouTube instead (this can be turned off in Settings).
 
 ### Roon
 
-1. In Settings, turn on **Play through Roon** and save. Badger Audio looks for the Roon Core on the
+1. In Settings, turn on **Play through Roon** and save. AudioBadger looks for the Roon Core on the
    network.
-2. In Roon, open Settings → Extensions and press **Enable** next to Badger Audio. This is needed
+2. In Roon, open Settings → Extensions and press **Enable** next to AudioBadger. This is needed
    once; the pairing is kept in the data directory (`roon.json`).
 3. Back in Settings, pick the zone to play in.
 4. Optionally, set **Roon's folder on this Mac**: a folder Roon watches, shared from the Roon Core's
@@ -137,18 +137,18 @@ While Roon is on, every song plays in the zone:
 - **Spotify and TIDAL links** play the same recording from Roon: its library, or a service linked to
   Roon, like TIDAL or Qobuz. The match is by title and artist, checked when the song is added. If
   Roon doesn't have it, the song is played from YouTube instead (if that's on in Settings).
-- **Uploads and YouTube songs** are copied into a "Badger Audio" folder in Roon's folder as soon as
-  they're queued, with clean tags, on one album called "Badger Audio". Roon adds them to its library
+- **Uploads and YouTube songs** are copied into a "AudioBadger" folder in Roon's folder as soon as
+  they're queued, with clean tags, on one album called "AudioBadger". Roon adds them to its library
   within seconds. They stay there, and a song added again at a later party is reused. Without
   Roon's folder, these songs play on the laptop.
-- Badger Audio uses "Play Now", which replaces the zone's queue, and turns off Roon Radio and repeat
+- AudioBadger uses "Play Now", which replaces the zone's queue, and turns off Roon Radio and repeat
   for the zone while it plays. They're turned back on when Roon is turned off, another zone is
-  picked, or Badger Audio quits.
+  picked, or AudioBadger quits.
 - The host page's volume slider controls the zone's volume.
 - If Roon or the zone goes away, songs play the usual way on the laptop.
 
 A device waking from standby can take 20 seconds to start the first song; the host page says so
-meanwhile. Badger Audio uses Roon's official extension API
+meanwhile. AudioBadger uses Roon's official extension API
 ([node-roon-api](https://github.com/RoonLabs/node-roon-api)). It finds songs through Roon's search
 menus by their English names (Library, Search, Tracks); it has only been tried with Roon in English.
 

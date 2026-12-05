@@ -73,7 +73,7 @@
     Check again
   </button>
   <p class="help">
-    Connecting TIDAL restarts the TIDAL app so Badger Audio can control it. Turn off Autoplay in TIDAL’s settings.
+    Connecting TIDAL restarts the TIDAL app so AudioBadger can control it. Turn off Autoplay in TIDAL’s settings.
     Free Spotify accounts play ads between songs.
   </p>
 </div>

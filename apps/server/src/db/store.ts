@@ -232,6 +232,13 @@ export class Store {
     }
   }
 
+  /** The data directory moved: points stored file paths at the new place. */
+  moveFilePaths(from: string, to: string): void {
+    this.db
+      .prepare('UPDATE queue_items SET file_path = ? || substr(file_path, ?) WHERE substr(file_path, 1, ?) = ?')
+      .run(to, from.length + 1, from.length + 1, `${from}/`);
+  }
+
   clearVotes(table: 'votes' | 'skip_votes', itemId: number): void {
     this.db.prepare(`DELETE FROM ${table} WHERE queue_item_id = ?`).run(itemId);
   }

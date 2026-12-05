@@ -9,5 +9,5 @@ const target = document.getElementById('app')!;
 const path = location.pathname.replace(/\/+$/, '');
 const views = { '/host': Host, '/display': Display } as const;
 const view = views[path as keyof typeof views] ?? Guest;
-document.title = view === Host ? 'Badger Audio — host' : 'Badger Audio';
+document.title = view === Host ? 'AudioBadger — host' : 'AudioBadger';
 mount(view, { target });

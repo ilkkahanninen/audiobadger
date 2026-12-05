@@ -1,5 +1,5 @@
 /*
- * Badger Audio. Modelled on TIDAL's desktop and mobile apps: black surfaces, white type with
+ * AudioBadger. Modelled on TIDAL's desktop and mobile apps: black surfaces, white type with
  * translucent secondary text, 48px track rows, white pill buttons and a thin progress bar.
  * The cyan accent is used sparingly: the playing song, votes, the active nav item, focus.
  * Values were measured from the TIDAL app (see docs/spikes.md).

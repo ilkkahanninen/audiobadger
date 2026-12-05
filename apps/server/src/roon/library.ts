@@ -7,9 +7,9 @@ import type { QueueItem } from '../db/store.ts';
 import { assertPublicHost } from '../media/download.ts';
 import { run, Semaphore } from '../media/proc.ts';
 
-/** Badger Audio's folder inside Roon's watched folder. */
-export const FOLDER_NAME = 'Badger Audio';
-const ALBUM = 'Badger Audio';
+/** AudioBadger's folder inside Roon's watched folder. */
+export const FOLDER_NAME = 'AudioBadger';
+const ALBUM = 'AudioBadger';
 const MAX_COVER_BYTES = 5_000_000;
 
 export type LibraryStatus = 'off' | 'ok' | 'unreachable';
@@ -37,7 +37,7 @@ interface Logger {
 /**
  * Copies uploads and downloads into Roon's watched folder, so Roon adds them to its library
  * (it notices new files within seconds) and can play them. Files get clean tags and all go on one
- * album, "Badger Audio", so they don't mix with the host's own albums. Each song is copied once
+ * album, "AudioBadger", so they don't mix with the host's own albums. Each song is copied once
  * and stays in the library; adding the same song at a later party reuses it.
  */
 export class RoonLibrary {
@@ -48,7 +48,7 @@ export class RoonLibrary {
 
   constructor(
     private readonly settings: () => Settings,
-    /** Where Badger Audio keeps downloads and artwork; temporary files go here too. */
+    /** Where AudioBadger keeps downloads and artwork; temporary files go here too. */
     private readonly mediaDir: string,
     private readonly log: Logger,
     private readonly ffmpeg = 'ffmpeg',
@@ -176,7 +176,7 @@ export function ffmpegArgs(input: string, cover: string | null, output: string, 
     ['artist', tags.artist],
     ['album', ALBUM],
     ['album_artist', 'Various Artists'],
-    ['comment', 'Added by Badger Audio'],
+    ['comment', 'Added by AudioBadger'],
   ];
   for (const [key, value] of meta) if (value) args.push('-metadata', `${key}=${value}`);
   if (format.muxer === 'mp3') args.push('-id3v2_version', '3');

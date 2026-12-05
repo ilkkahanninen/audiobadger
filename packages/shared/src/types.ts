@@ -142,9 +142,9 @@ export interface GuestPortStatus {
 
 /** Roon, for the zone picker in Settings. */
 export interface RoonView {
-  /** Badger Audio is paired with a Roon Core (enabled in Roon's Settings → Extensions). */
+  /** AudioBadger is paired with a Roon Core (enabled in Roon's Settings → Extensions). */
   connected: boolean;
-  /** The Core's name, e.g. "Kotipannu". */
+  /** The Core's name, e.g. "Studio". */
   core: string | null;
   zones: { id: string; name: string }[];
 }
@@ -197,7 +197,7 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
-  partyName: 'Badger Audio',
+  partyName: 'AudioBadger',
   guestPort: 80,
   maxQueuedPerUser: 3,
   maxDurationMin: 12,

@@ -62,7 +62,7 @@ interface Session {
  * catalog (its library and linked services like TIDAL). Uploads and downloads are copied into
  * Roon's watched folder first and play from its library.
  *
- * While playing, Roon Radio and repeat are off for the zone; they're put back when Badger Audio
+ * While playing, Roon Radio and repeat are off for the zone; they're put back when AudioBadger
  * lets go of the zone.
  */
 export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
@@ -103,7 +103,7 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       return {
         ...base,
         ok: false,
-        detail: 'Looking for Roon on the network. The first time, enable “Badger Audio” in Roon’s Settings → Extensions.',
+        detail: 'Looking for Roon on the network. The first time, enable “AudioBadger” in Roon’s Settings → Extensions.',
       };
     }
     const version = this.client.coreVersion ?? undefined;
@@ -197,7 +197,7 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
     await this.release();
   }
 
-  /** Puts back Roon Radio and repeat for zones Badger Audio no longer plays in. */
+  /** Puts back Roon Radio and repeat for zones AudioBadger no longer plays in. */
   async release(keepZoneId: string | null = null): Promise<void> {
     if (!this.client.paired) return;
     for (const [zoneId, original] of this.changedSettings) {
