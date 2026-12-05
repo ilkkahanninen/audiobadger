@@ -201,6 +201,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       await party.removeItem('host', id);
       return { ok: true };
     });
+    host.delete('/api/host/history', async () => {
+      const erased = await party.eraseHistory();
+      return { erased };
+    });
     host.patch('/api/host/settings', async (req) => {
       const patch = settingsSchema.partial().parse(req.body);
       const settings = party.updateSettings(patch);

@@ -163,6 +163,8 @@ export interface HostStateView {
   volume: number | null;
   display: DisplayStatus;
   roon: RoonView;
+  /** How many songs are done (played, skipped, failed or removed); Settings can erase them. */
+  history: number;
 }
 
 // ---- Settings ----

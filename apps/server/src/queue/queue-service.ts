@@ -386,11 +386,28 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     const keepPlayed = this.store.getSettings().fillWithPastSongs;
     for (const item of this.store.finishedItemsWithFiles(Date.now() - ageMs)) {
       if (keepPlayed && item.status === 'played') continue;
-      await rm(item.filePath!, { force: true });
-      const localArt = item.artworkUrl?.startsWith('/art/') ?? false;
-      if (localArt) await rm(join(this.config.mediaDir, basename(item.artworkUrl!)), { force: true });
+      const localArt = await this.deleteFiles(item);
       this.store.updateItem(item.id, { filePath: null, ...(localArt ? { artworkUrl: null } : {}) });
     }
+  }
+
+  /**
+   * Forgets the songs that are done (played, skipped, failed or removed) and deletes their files.
+   * Songs playing, waiting or downloading stay. Returns how many were forgotten.
+   */
+  async eraseHistory(): Promise<number> {
+    const items = this.store.deleteFinishedItems();
+    for (const item of items) await this.deleteFiles(item);
+    this.changed();
+    return items.length;
+  }
+
+  /** Deletes an item's downloaded or uploaded file and its artwork; true if it had artwork here. */
+  private async deleteFiles(item: QueueItem): Promise<boolean> {
+    if (item.filePath) await rm(item.filePath, { force: true });
+    const localArt = item.artworkUrl?.startsWith('/art/') ?? false;
+    if (localArt) await rm(join(this.config.mediaDir, basename(item.artworkUrl!)), { force: true });
+    return localArt;
   }
 
   private changed(): void {

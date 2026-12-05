@@ -6,8 +6,16 @@
     settings,
     guestPort,
     roon,
+    history,
     onError,
-  }: { settings: Settings; guestPort: GuestPortStatus; roon: RoonView; onError: (msg: string) => void } = $props();
+  }: {
+    settings: Settings;
+    guestPort: GuestPortStatus;
+    roon: RoonView;
+    /** How many songs are done. */
+    history: number;
+    onError: (msg: string) => void;
+  } = $props();
 
   // Edit a copy. Server updates replace it only while the host isn't editing.
   let draft = $state<Settings>({} as Settings);
@@ -39,6 +47,28 @@
       onError((err as Error).message);
     }
   }
+
+  // Erasing the history asks first, in place of the button.
+  let confirmErase = $state(false);
+  let erasing = $state(false);
+  let erasedNote = $state<string | null>(null);
+  const songs = (n: number) => `${n} ${n === 1 ? 'song' : 'songs'}`;
+
+  async function eraseHistory() {
+    erasing = true;
+    try {
+      const { erased } = await api.delete<{ erased: number }>('/api/host/history');
+      erasedNote = `Erased ${songs(erased)}.`;
+      setTimeout(() => (erasedNote = null), 4000);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      erasing = false;
+      confirmErase = false;
+    }
+  }
+
+  const focus = (el: HTMLElement) => el.focus();
 </script>
 
 <form onsubmit={save} oninput={() => (editing = true)} onchange={() => (editing = true)}>
@@ -234,6 +264,36 @@
   </div>
 </form>
 
+<section class="history" aria-labelledby="history-heading">
+  <h3 id="history-heading">History</h3>
+  <div class="row">
+    <span>Played songs <small>{history === 0 ? 'none yet' : songs(history)}</small></span>
+    {#if confirmErase}
+      <div class="confirm">
+        <button class="btn btn-quiet btn-small" use:focus disabled={erasing} onclick={() => (confirmErase = false)}>Cancel</button>
+        <button class="btn btn-danger btn-small" disabled={erasing} onclick={eraseHistory}>
+          {erasing ? 'Erasing…' : `Erase ${songs(history)}`}
+        </button>
+      </div>
+    {:else}
+      <button
+        class="btn btn-small"
+        disabled={history === 0}
+        onclick={() => {
+          confirmErase = true;
+          erasedNote = null;
+        }}>Erase history</button
+      >
+    {/if}
+  </div>
+  <p class="note">
+    Forgets the songs that played, were skipped or failed, as if the party just started: “Played earlier” empties,
+    there are no songs from earlier to play, and turns start over. Their downloaded and uploaded files are deleted.
+    Songs playing or waiting stay, and so do copies in Roon’s library.
+  </p>
+  {#if erasedNote}<p class="saved" role="status">{erasedNote}</p>{/if}
+</section>
+
 <style>
   form {
     display: flex;
@@ -248,7 +308,8 @@
     display: flex;
     flex-direction: column;
   }
-  legend {
+  legend,
+  h3 {
     padding: 0;
     margin-bottom: 0.5rem;
     font-size: 1.1875rem;
@@ -324,5 +385,15 @@
   .saved {
     color: var(--accent);
     font-weight: 550;
+  }
+  .history {
+    max-width: 44rem;
+    margin-top: 1rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .confirm {
+    display: flex;
+    gap: 0.5rem;
   }
 </style>

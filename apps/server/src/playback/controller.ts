@@ -150,6 +150,21 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     });
   }
 
+  /**
+   * Runs `erase`, which forgets the songs that are done, between songs. A song from earlier that's
+   * playing stops, since it's part of what's forgotten.
+   */
+  forgetHistory<T>(erase: () => Promise<T>): Promise<T> {
+    return this.run(async () => {
+      if (this.filler) {
+        this.log.info({ itemId: this.current?.id }, 'the history is erased, so the song from earlier stops');
+        await this.goIdle();
+      }
+      this.fillers?.reset();
+      return erase();
+    });
+  }
+
   get isHostPaused(): boolean {
     return this.hostPaused;
   }
@@ -166,6 +181,16 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     const next = this.chain.then(fn).catch((err: Error) => this.log.error({ err: err.message, stack: err.stack }, 'playback transition failed'));
     this.chain = next;
     return next;
+  }
+
+  /** Like enqueue, but gives back fn's result or error. */
+  private run<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.chain.then(fn);
+    this.chain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   private isCurrent(adapter: PlayerAdapter, itemId: number): boolean {

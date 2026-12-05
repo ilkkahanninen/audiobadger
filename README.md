@@ -138,7 +138,7 @@ While Roon is on, every song plays in the zone:
 - **Spotify and TIDAL links** play the same recording from Roon: its library, or a service linked to
   Roon, like TIDAL or Qobuz. The match is by title and artist, checked when the song is added. If
   Roon doesn't have it, the song is played from YouTube instead (if that's on in Settings).
-- **Uploads and YouTube songs** are copied into a "AudioBadger" folder in Roon's folder as soon as
+- **Uploads and YouTube songs** are copied into an "AudioBadger" folder in Roon's folder as soon as
   they're queued, with clean tags, on one album called "AudioBadger". Roon adds them to its library
   within seconds. They stay there, and a song added again at a later party is reused. Without
   Roon's folder, these songs play on the laptop.
@@ -187,6 +187,8 @@ Core logic with tests:
   TIDAL's guidelines. Only the host's own accounts are involved.
 - Downloaded and uploaded files are deleted an hour after they've played. Copies added to Roon's
   library stay there.
+- **Erase history** in Settings forgets the songs that played, were skipped or failed, as if the
+  party just started, and deletes their files. Songs playing or waiting stay.
 - Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
   or make guests co-hosts, who can skip and remove any song.
 

@@ -394,6 +394,61 @@ describe('songs from earlier', () => {
   });
 });
 
+describe('erasing the history', () => {
+  it('forgets the songs that are done and deletes their files; what plays and waits stays', async () => {
+    const { store, queue, playback, party, file, played, add, user } = setup();
+    const dir = mkdtempSync(join(tmpdir(), 'audiobadger-erase-'));
+    const path = (name: string) => {
+      const p = join(dir, name);
+      writeFileSync(p, 'audio');
+      return p;
+    };
+    const done = played('alice', 'done', 1000, { filePath: path('done.mp3') });
+    const skipped = played('bob', 'skipped', 2000, { status: 'skipped', filePath: path('skipped.mp3') });
+    const failed = add('bob', 'failed', { status: 'failed', filePath: null });
+    store.setVote('votes', done.id, user('bob').id, true);
+    const playing = add('carol', 'playing', { filePath: path('playing.mp3') });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([playing.id]));
+    const waiting = add('dave', 'waiting', { filePath: path('waiting.mp3') });
+    const downloading = add('erin', 'downloading', { status: 'pending', filePath: null });
+    queue.emit('changed');
+    expect(store.countFinishedItems()).toBe(3);
+
+    expect(await party.eraseHistory()).toBe(3);
+    for (const item of [done, skipped, failed]) expect(store.getItem(item.id)).toBeUndefined();
+    expect(existsSync(done.filePath!)).toBe(false);
+    expect(existsSync(skipped.filePath!)).toBe(false);
+    expect(store.voters('votes', [done.id]).get(done.id)?.size).toBe(0);
+    expect(store.countFinishedItems()).toBe(0);
+
+    expect(store.getItem(playing.id)?.status).toBe('playing');
+    expect(store.getItem(waiting.id)?.status).toBe('queued');
+    expect(store.getItem(downloading.id)?.status).toBe('pending');
+    expect(existsSync(playing.filePath!)).toBe(true);
+    expect(existsSync(waiting.filePath!)).toBe(true);
+    expect(playback.current?.id).toBe(playing.id);
+  });
+
+  it('stops a song from earlier, and none come back', async () => {
+    const { store, playback, party, file, played } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    store.updateSettings({ fillWithPastSongs: true });
+    playback.init();
+    await playback.resume();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+
+    await party.eraseHistory();
+    expect(playback.state).toBe('idle');
+    expect(playback.filler).toBe(false);
+    expect(file.stopped).toBeGreaterThan(0);
+    await playback.resume();
+    await settle();
+    expect(file.played).toEqual([p1.id]);
+    expect(playback.state).toBe('idle');
+  });
+});
+
 describe('chooseFiller', () => {
   const songs = [{ id: 'a', heardAt: 30 }, { id: 'b', heardAt: 10 }, { id: 'c', heardAt: 40 }, { id: 'd', heardAt: 20 }];
 

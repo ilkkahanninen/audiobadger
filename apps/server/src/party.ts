@@ -153,6 +153,13 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return this.store.getSettings();
   }
 
+  /** Forgets the songs that are done and deletes their files, as if the party just started. */
+  async eraseHistory(): Promise<number> {
+    const erased = await this.playback.forgetHistory(() => this.queue.eraseHistory());
+    this.emit('changed');
+    return erased;
+  }
+
   updateSettings(patch: Partial<Settings>): Settings {
     const next = this.store.updateSettings(patch);
     this.playback.settingsChanged();
@@ -261,6 +268,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       volume,
       display,
       roon,
+      history: this.store.countFinishedItems(),
     };
   }
 }

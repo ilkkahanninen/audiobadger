@@ -81,6 +81,9 @@ export class NicknameTakenError extends Error {
   }
 }
 
+/** Songs that are done: the party's history. */
+const FINISHED_SQL = `'played', 'skipped', 'failed', 'removed'`;
+
 export class Store {
   constructor(private readonly db: DB) {}
 
@@ -210,11 +213,24 @@ export class Store {
       .all(userId, since) as QueueItem[];
   }
 
+  countFinishedItems(): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM queue_items WHERE status IN (${FINISHED_SQL})`).get() as { n: number }).n;
+  }
+
+  /** Deletes the songs that are done, with their votes, and returns them. */
+  deleteFinishedItems(): QueueItem[] {
+    return this.transaction(() => {
+      const items = this.db.prepare(`${ITEM_SELECT} WHERE status IN (${FINISHED_SQL})`).all() as QueueItem[];
+      this.db.prepare(`DELETE FROM queue_items WHERE status IN (${FINISHED_SQL})`).run();
+      return items;
+    });
+  }
+
   /** Items whose files can be deleted: finished and older than the cutoff. */
   finishedItemsWithFiles(endedBefore: number): QueueItem[] {
     return this.db
       .prepare(
-        `${ITEM_SELECT} WHERE file_path IS NOT NULL AND status IN ('played', 'skipped', 'failed', 'removed')
+        `${ITEM_SELECT} WHERE file_path IS NOT NULL AND status IN (${FINISHED_SQL})
          AND COALESCE(ended_at, added_at) < ?`,
       )
       .all(endedBefore) as QueueItem[];

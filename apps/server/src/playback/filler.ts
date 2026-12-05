@@ -50,6 +50,12 @@ export class FillerPicker {
     this.broken.add(item.id);
   }
 
+  /** The history was erased. */
+  reset(): void {
+    this.heardAt.clear();
+    this.broken.clear();
+  }
+
   private playable(item: QueueItem): boolean {
     if (!this.opts.canPlay(item.playKind)) return false;
     if (item.playKind !== 'file') return item.playRef !== null;

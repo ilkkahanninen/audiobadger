@@ -297,7 +297,13 @@
           <div class="section"><Sources sources={s.sources} onError={(m) => (error = m)} /></div>
         {:else}
           <div class="page-head"><h2>Settings</h2></div>
-          <div class="section"><SettingsForm settings={s.settings} guestPort={s.guestPort} roon={s.roon} onError={(m) => (error = m)} /></div>
+          <div class="section"><SettingsForm
+                settings={s.settings}
+                guestPort={s.guestPort}
+                roon={s.roon}
+                history={s.history}
+                onError={(m) => (error = m)}
+              /></div>
         {/if}
       </div>
     </main>
