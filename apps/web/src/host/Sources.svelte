@@ -38,25 +38,27 @@
 <ul>
   {#each sources as s (s.id)}
     <li>
+      <div class="body">
+        <p class="name">
+          {s.label}{#if s.version}<span class="version">{s.version}</span>{/if}
+        </p>
+        <p class="detail">{s.detail}</p>
+        {#if privacy(s)}<p class="privacy">{privacy(s)}</p>{/if}
+      </div>
       <span class="status" class:ok={s.ok} class:off={s.disabled}>
         {s.ok ? 'Ready' : s.disabled ? 'Turned off' : 'Needs attention'}
       </span>
-      <div class="body">
-        <p class="name">{s.label}{s.version ? ` ${s.version}` : ''}</p>
-        <p class="muted">{s.detail}</p>
-        {#if privacy(s)}<p class="muted small">{privacy(s)}</p>{/if}
-      </div>
       <div class="actions">
         {#if s.id === 'tidal' && !s.disabled}
-          <button class="btn" disabled={!!busy} onclick={() => run('tidal', () => api.post('/api/host/tidal/connect'))}>
+          <button class="btn btn-small" disabled={!!busy} onclick={() => run('tidal', () => api.post('/api/host/tidal/connect'))}>
             {busy === 'tidal' ? 'Restarting TIDAL…' : s.ok ? 'Restart TIDAL' : 'Connect TIDAL'}
           </button>
         {:else if s.id === 'spotify' && !s.disabled && !s.appRunning}
-          <button class="btn" disabled={!!busy} onclick={() => run('spotify', () => api.post('/api/host/spotify/open'))}>
+          <button class="btn btn-small" disabled={!!busy} onclick={() => run('spotify', () => api.post('/api/host/spotify/open'))}>
             {busy === 'spotify' ? 'Opening Spotify…' : 'Open Spotify'}
           </button>
         {:else if s.id === 'ytdlp'}
-          <button class="btn" disabled={!!busy} onclick={() => run('ytdlp', () => api.post('/api/host/ytdlp/update'))}>
+          <button class="btn btn-small" disabled={!!busy} onclick={() => run('ytdlp', () => api.post('/api/host/ytdlp/update'))}>
             {busy === 'ytdlp' ? 'Updating…' : s.ok ? 'Update yt-dlp' : 'Install yt-dlp'}
           </button>
         {/if}
@@ -64,12 +66,12 @@
     </li>
   {/each}
 </ul>
-{#if message}<p class="message" role="status">{message}</p>{/if}
+{#if message}<p class="notice message" role="status">{message}</p>{/if}
 <div class="footer">
-  <button class="btn btn-quiet" disabled={!!busy} onclick={() => run('refresh', () => api.post('/api/host/sources/refresh'))}>
+  <button class="btn btn-small" disabled={!!busy} onclick={() => run('refresh', () => api.post('/api/host/sources/refresh'))}>
     Check again
   </button>
-  <p class="muted small">
+  <p class="help">
     Connecting TIDAL restarts the TIDAL app so Badger Audio can control it. Turn off Autoplay in TIDAL’s settings.
     Free Spotify accounts play ads between songs.
   </p>
@@ -80,46 +82,94 @@
     list-style: none;
     margin: 0;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
   li {
-    display: flex;
-    gap: 1rem;
-    align-items: flex-start;
-    padding: 0.9rem 0;
-    border-bottom: 1px solid var(--root);
-  }
-  .status {
-    flex: none;
-    width: 8.5rem;
-    font-size: var(--step--1);
-    font-weight: 700;
-    color: var(--coral);
-    padding-top: 0.15rem;
-  }
-  .status.ok {
-    color: var(--lantern);
-  }
-  .status.off {
-    color: var(--fur);
-  }
-  .body {
-    flex: 1;
-    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 10.5rem;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1rem 1.25rem;
+    border-radius: var(--r-m);
+    background: var(--card);
   }
   .name {
-    font-weight: 650;
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
   }
-  .small {
-    font-size: var(--step--1);
+  .version {
+    color: var(--text-3);
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail {
+    margin-top: 0.15rem;
+    color: var(--text-2);
+  }
+  .privacy {
+    margin-top: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--text-3);
+  }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--pill);
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 0.75rem;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .status::before {
+    content: '';
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .status.ok {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .status.off {
+    background: var(--glass);
+    color: var(--text-2);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
   }
   .message {
     margin-top: 0.75rem;
   }
   .footer {
-    margin-top: 1rem;
+    margin-top: 1.25rem;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.75rem;
     align-items: flex-start;
+    padding: 0 0.25rem;
+  }
+  .help {
+    font-size: 0.8125rem;
+    color: var(--text-2);
+  }
+  @media (max-width: 52rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .actions {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+    }
   }
 </style>

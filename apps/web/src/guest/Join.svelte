@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PartyStateView } from '@badger/shared';
   import { api } from '../lib/api';
+  import Mark from '../lib/Mark.svelte';
 
   let { partyName, onJoined }: { partyName: string; onJoined: (state: PartyStateView) => void } = $props();
   let nickname = $state(localStorage.getItem('badger:nickname') ?? '');
@@ -24,9 +25,9 @@
 </script>
 
 <main class="join">
-  <div class="mark" aria-hidden="true"><span></span><span></span><span></span></div>
+  <Mark size={56} />
   <h1>{partyName}</h1>
-  <p class="muted">Add songs and vote on what plays next.</p>
+  <p class="lead">Add songs and vote on what plays next.</p>
   <form onsubmit={join}>
     <label for="nickname">Your name</label>
     <input
@@ -47,43 +48,39 @@
 <style>
   .join {
     min-height: 100dvh;
-    padding: 18vh var(--edge) 2rem;
-    max-width: 28rem;
+    padding: 16vh var(--edge) 2rem;
+    max-width: 26rem;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    text-align: center;
     gap: 0.75rem;
-  }
-  .mark {
-    display: flex;
-    gap: 0.4rem;
-    height: 4.5rem;
-    margin-bottom: 1rem;
-  }
-  .mark span {
-    width: 1.4rem;
-    border-radius: 999px;
-    background: var(--stripe);
-  }
-  .mark span:nth-child(2) {
-    width: 0.9rem;
-    background: var(--lantern);
+    background: radial-gradient(ellipse 80% 40% at 50% 0%, rgb(51 255 238 / 0.08), transparent);
   }
   h1 {
-    font-size: var(--step-3);
-    font-variation-settings: var(--casual);
-    font-weight: 800;
+    margin-top: 1.25rem;
+    font-size: 2.25rem;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+  .lead {
+    font-size: 1rem;
+    color: var(--text-2);
   }
   form {
+    align-self: stretch;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
-    margin-top: 1.5rem;
+    margin-top: 2rem;
+    text-align: left;
   }
   label {
     font-weight: 600;
+    font-size: 0.875rem;
   }
   .btn {
-    margin-top: 0.25rem;
+    margin-top: 0.5rem;
   }
 </style>

@@ -1,0 +1,66 @@
+<script lang="ts" module>
+  /** 24×24 icons. `fill` icons are solid shapes; the rest are 1.75px strokes. */
+  const ICONS = {
+    play: { fill: true, d: ['M7 5.2v13.6a1 1 0 0 0 1.53.85l10.6-6.8a1 1 0 0 0 0-1.7L8.53 4.35A1 1 0 0 0 7 5.2z'] },
+    pause: {
+      fill: true,
+      d: [
+        'M7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z',
+        'M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z',
+      ],
+    },
+    next: {
+      fill: true,
+      d: [
+        'M5 6.1v11.8a1 1 0 0 0 1.55.83l8.6-5.9a1 1 0 0 0 0-1.66l-8.6-5.9A1 1 0 0 0 5 6.1z',
+        'M17.25 5h.5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-.5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+      ],
+    },
+    up: { fill: true, d: ['M11.2 6.1a1 1 0 0 1 1.6 0l6.4 8.3a1 1 0 0 1-.8 1.6H5.6a1 1 0 0 1-.8-1.6z'] },
+    volume: { fill: false, d: ['M11 5 6.5 9H3.5v6h3l4.5 4z', 'M15.5 9a4.5 4.5 0 0 1 0 6', 'M18.5 6a8.5 8.5 0 0 1 0 12'] },
+    plus: { fill: false, d: ['M12 5v14', 'M5 12h14'] },
+    close: { fill: false, d: ['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'] },
+    check: { fill: false, d: ['m5 12.5 4.5 4.5L19 7.5'] },
+    queue: { fill: false, d: ['M4 6h16', 'M4 12h16', 'M4 18h10'] },
+    guests: {
+      fill: false,
+      d: [
+        'M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0',
+        'M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5',
+        'M16 4.6a3.5 3.5 0 0 1 0 6.8',
+        'M18.5 14.8c1.6.8 2.6 2.5 3 5.2',
+      ],
+    },
+    sources: {
+      fill: false,
+      d: ['M9 18V5.5l11-2V16', 'M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0', 'M14 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
+    },
+    settings: {
+      fill: false,
+      d: ['M4 7h10', 'M18 7h2', 'M4 17h4', 'M12 17h8', 'M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0', 'M8 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
+    },
+    screen: { fill: false, d: ['M4.5 4h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M8 21h8'] },
+    upload: { fill: false, d: ['M12 15.5V4', 'M7 8.5 12 4l5 4.5', 'M5 20h14'] },
+  } as const;
+
+  export type IconName = keyof typeof ICONS;
+</script>
+
+<script lang="ts">
+  let { name, size = 24 }: { name: IconName; size?: number } = $props();
+  const icon = $derived(ICONS[name]);
+</script>
+
+<svg
+  viewBox="0 0 24 24"
+  width={size}
+  height={size}
+  aria-hidden="true"
+  fill={icon.fill ? 'currentColor' : 'none'}
+  stroke={icon.fill ? 'none' : 'currentColor'}
+  stroke-width="1.75"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  {#each icon.d as d (d)}<path {d} />{/each}
+</svg>

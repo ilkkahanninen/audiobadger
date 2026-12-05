@@ -1,4 +1,4 @@
-import '@fontsource-variable/recursive/casl.css';
+import '@fontsource-variable/inter/opsz.css';
 import './app.css';
 import { mount } from 'svelte';
 import Display from './display/Display.svelte';

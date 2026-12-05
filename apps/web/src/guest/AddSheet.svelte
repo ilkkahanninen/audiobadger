@@ -2,6 +2,7 @@
   import { guessProvider } from '@badger/shared';
   import { api, uploadFile } from '../lib/api';
   import { SOURCE_NAMES } from '../lib/format';
+  import Icon from '../lib/Icon.svelte';
 
   interface AddResponse {
     itemId: number;
@@ -83,9 +84,12 @@
   onclick={(e) => e.target === dialog && !busy && (open = false)}
 >
   <div class="sheet">
+    <span class="grab" aria-hidden="true"></span>
     <div class="top">
       <h2 id="add-heading">Add a song</h2>
-      <button class="btn btn-quiet" onclick={() => (open = false)} disabled={!!busy}>Close</button>
+      <button class="btn-icon" onclick={() => (open = false)} disabled={!!busy} aria-label="Close">
+        <Icon name="close" />
+      </button>
     </div>
 
     <form onsubmit={addLink}>
@@ -101,7 +105,7 @@
         bind:value={link}
         disabled={!!busy}
       />
-      <p class="hint muted" aria-live="polite">
+      <p class="hint" aria-live="polite">
         {#if provider}
           {provider === 'web' ? 'We’ll try to find the audio on that page.' : `${SOURCE_NAMES[provider]} link`}
         {:else}
@@ -125,11 +129,15 @@
       disabled={!!busy}
     />
     <label for="file" class="btn upload" class:disabled={!!busy}>
-      {busy === 'upload' ? `Uploading… ${Math.round(uploadProgress * 100)}%` : 'Upload an audio file'}
+      {#if busy === 'upload'}
+        Uploading… {Math.round(uploadProgress * 100)}%
+      {:else}
+        <Icon name="upload" /> Upload an audio file
+      {/if}
     </label>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <p class="limits muted">You can have {maxQueued} {maxQueued === 1 ? 'song' : 'songs'} waiting at a time.</p>
+    <p class="limits">You can have {maxQueued} {maxQueued === 1 ? 'song' : 'songs'} waiting at a time.</p>
   </div>
 </dialog>
 
@@ -139,16 +147,18 @@
     padding: 0;
     width: 100%;
     max-width: 34rem;
+    max-height: calc(100dvh - 2rem);
     border: 0;
-    border-radius: 1.25rem 1.25rem 0 0;
-    background: var(--burrow);
-    color: var(--stripe);
+    border-radius: 1rem 1rem 0 0;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 -12px 48px rgb(0 0 0 / 0.6);
   }
   dialog[open] {
-    animation: rise 180ms ease-out;
+    animation: rise 200ms ease-out;
   }
   dialog::backdrop {
-    background: rgb(8 12 10 / 0.6);
+    background: rgb(0 0 0 / 0.7);
   }
   @keyframes rise {
     from {
@@ -157,48 +167,62 @@
     }
   }
   .sheet {
-    padding: 1.25rem var(--edge) calc(1.5rem + env(safe-area-inset-bottom));
+    padding: 0.5rem var(--edge) calc(1.5rem + env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0.875rem;
+  }
+  .grab {
+    align-self: center;
+    width: 2.25rem;
+    height: 0.3rem;
+    border-radius: var(--pill);
+    background: var(--surface-3);
   }
   .top {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    margin-right: -0.5rem;
+  }
+  .top h2 {
+    font-size: 1.375rem;
   }
   form {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: 0.625rem;
   }
   label[for='link'] {
     font-weight: 600;
   }
   .hint,
   .limits {
-    font-size: var(--step--1);
+    font-size: 0.8125rem;
+    color: var(--text-2);
+  }
+  .limits {
+    text-align: center;
   }
   .or {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    color: var(--fur);
-    font-size: var(--step--1);
-    margin: 0.25rem 0;
+    color: var(--text-3);
+    font-size: 0.8125rem;
   }
   .or::before,
   .or::after {
     content: '';
     flex: 1;
     height: 1px;
-    background: var(--root);
+    background: var(--line);
   }
   .upload {
     cursor: pointer;
   }
   .upload.disabled {
-    opacity: 0.45;
+    opacity: 0.4;
     pointer-events: none;
   }
 </style>

@@ -2,10 +2,14 @@
   import type { DisplayStateView } from '@badger/shared';
   import { fly } from 'svelte/transition';
   import Artwork from '../lib/Artwork.svelte';
+  import Backdrop from '../lib/Backdrop.svelte';
   import { sourceLabel } from '../lib/format';
+  import Icon from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
   import { lockDown } from '../lib/lockdown';
-  import Stripe from '../lib/Stripe.svelte';
+  import Mark from '../lib/Mark.svelte';
+  import Progress from '../lib/Progress.svelte';
+  import TrackRow from '../lib/TrackRow.svelte';
 
   const params = new URLSearchParams(location.search);
   const kiosk = params.get('kiosk') === '1';
@@ -14,6 +18,13 @@
   const live = new Live<DisplayStateView>(kiosk ? '/ws/display?kiosk=1' : '/ws/display', 'display-state');
   $effect(() => live.start());
   $effect(() => lockDown());
+  // Everything on this page is sized in rem, so scale rem with the screen (TVs, 4K, portrait).
+  $effect(() => {
+    const root = document.documentElement;
+    const previous = root.style.fontSize;
+    root.style.fontSize = 'clamp(14px, 1.75vmin, 44px)';
+    return () => (root.style.fontSize = previous);
+  });
 
   const s = $derived(live.state);
   const np = $derived(s?.party.nowPlaying ?? null);
@@ -23,6 +34,14 @@
   let listHeight = $state(0);
   let rowHeight = $state(0);
   let moreHeight = $state(0);
+  let listEl = $state<HTMLOListElement>();
+  // Row height, from the first rendered row (rows are TrackRow components, so measure the DOM).
+  $effect(() => {
+    upNext;
+    listHeight;
+    const first = listEl?.firstElementChild as HTMLElement | null | undefined;
+    if (first) rowHeight = first.offsetHeight;
+  });
   const fits = $derived.by(() => {
     if (!rowHeight || !listHeight) return 4;
     const all = Math.floor(listHeight / rowHeight);
@@ -55,69 +74,75 @@
 
 <svelte:window onpointerdown={onPointer} onpointermove={onPointer} />
 
-<div class="display" class:hide-pointer={kiosk || pointerIdle}>
+<div class="display" class:hide-pointer={kiosk || pointerIdle} class:idle={s && !np && upNext.length === 0}>
+  <Backdrop src={np?.artworkUrl ?? null} variant="full" />
   {#if !s}
     <p class="starting">Starting…</p>
   {:else}
-    <aside class="join">
-      <h1>{s.party.partyName}</h1>
-      <p class="lead">Scan to add songs and vote on what plays next.</p>
-      <img class="qr" src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" />
-      <p class="url">{joinUrl.replace(/^http:\/\//, '')}</p>
-    </aside>
-
-    <main>
-      <section class="now" aria-label="Now playing">
-        {#if np}
-          {#key np.id}
-            <div class="np" in:fly={{ y: reduceMotion ? 0 : 24, duration: reduceMotion ? 0 : 450 }}>
-              <div class="art"><Artwork src={np.artworkUrl} size={1000} /></div>
-              <div class="meta">
-                <h2>{np.title}</h2>
-                {#if np.artist}<p class="artist">{np.artist}</p>{/if}
-                <p class="pick">
-                  {np.addedBy.nickname}’s pick, {np.fallback ? 'via YouTube' : `from ${sourceLabel(np.sourceKind, np.url)}`}
-                </p>
-              </div>
+    <!-- Like TIDAL's full-screen player: big cover over a field of the artwork's colors. -->
+    <main class="now" aria-label="Now playing">
+      {#if np}
+        {#key np.id}
+          <div class="np" in:fly={{ y: reduceMotion ? 0 : 24, duration: reduceMotion ? 0 : 450 }}>
+            <div class="cover"><Artwork src={np.artworkUrl} size={600} fluid /></div>
+            <div class="meta">
+              <h2>{np.title}</h2>
+              {#if np.artist}<p class="artist">{np.artist}</p>{/if}
+              <p class="pick">
+                {np.addedBy.nickname}’s pick · {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
+              </p>
             </div>
-          {/key}
-          <div class="progress">
-            <Stripe
-              positionMs={np.positionMs}
-              durationMs={np.durationMs}
-              sampledAt={np.sampledAt}
-              paused={np.paused}
-              clockOffset={live.clockOffset}
-            />
           </div>
-        {:else}
-          <h2 class="idle">Nothing playing yet.</h2>
+        {/key}
+        <div class="progress">
+          <Progress
+            positionMs={np.positionMs}
+            durationMs={np.durationMs}
+            sampledAt={np.sampledAt}
+            paused={np.paused}
+            clockOffset={live.clockOffset}
+          />
+        </div>
+      {:else}
+        <div class="empty-now">
+          <Mark size={72} />
+          <h2>Nothing playing yet.</h2>
           <p class="artist">Scan the code and pick the first song.</p>
-        {/if}
+        </div>
+      {/if}
+    </main>
+
+    <aside class="side">
+      <section class="card join" aria-label="Join the party">
+        <div class="join-text">
+          <h1>{s.party.partyName}</h1>
+          <p class="lead">Scan to add songs and vote on what plays next.</p>
+          <p class="url">{joinUrl.replace(/^http:\/\//, '')}</p>
+        </div>
+        <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
       </section>
 
-      <section class="next" aria-label="Up next">
-        <h3>Up next</h3>
+      <section class="card next" aria-label="Up next">
+        <h3 class="eyebrow">Up next</h3>
         {#if upNext.length === 0}
           <p class="empty">The queue is empty. Add something!</p>
         {:else}
           <div class="fit" bind:clientHeight={listHeight}>
-            <ol>
+            <ol bind:this={listEl}>
               {#each upNext as item, i (item.id)}
-                <li bind:clientHeight={() => 0, (h) => i === 0 && (rowHeight = h)}>
-                  <Artwork src={item.artworkUrl} size={56} />
-                  <div class="text">
-                    <p class="title">{item.title}</p>
-                    <p class="sub">
-                      {item.artist ?? 'Unknown artist'}<span class="by">{item.addedBy.nickname}’s pick</span>
-                    </p>
-                  </div>
-                  {#if item.votes > 0}
-                    <span class="votes" aria-label="{item.votes} votes">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l7 9H5z" /></svg>{item.votes}
-                    </span>
-                  {/if}
-                </li>
+                <TrackRow
+                  index={i + 1}
+                  title={item.title}
+                  artist={item.artist}
+                  artworkUrl={item.artworkUrl}
+                  note="{item.addedBy.nickname}’s pick"
+                >
+                  {#snippet actions()}
+                    {#if item.votes > 0}
+                      <span class="votes" aria-label="{item.votes} votes"><Icon name="up" size={14} />{item.votes}</span>
+                    {/if}
+                  {/snippet}
+                </TrackRow>
               {/each}
             </ol>
             {#if more > 0}
@@ -126,7 +151,7 @@
           </div>
         {/if}
       </section>
-    </main>
+    </aside>
 
     {#if !live.connected}<p class="status">Reconnecting…</p>{/if}
     {#if !kiosk && !fullscreen}<p class="status hint">Click anywhere to show full screen</p>{/if}
@@ -137,14 +162,15 @@
   .display {
     position: fixed;
     inset: 0;
+    isolation: isolate;
     display: grid;
-    grid-template-columns: minmax(0, 30fr) minmax(0, 70fr);
-    background: var(--moss);
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 4vmin;
+    padding: 5vmin;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     overflow: hidden;
-    font-size: clamp(14px, 1.6vmin, 30px);
   }
   .hide-pointer,
   .hide-pointer :global(*) {
@@ -153,123 +179,138 @@
   .starting {
     grid-column: 1 / -1;
     place-self: center;
-    color: var(--fur);
-    font-size: 2em;
+    color: var(--text-2);
+    font-size: 2rem;
   }
 
-  /* Join panel: the bright stripe of the badger, visible from across the room. */
-  .join {
-    background: var(--stripe);
-    color: var(--moss);
-    padding: 6vmin 4vmin;
+  /* ---------- now playing ---------- */
+  .now {
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 1.2em;
-  }
-  .join h1 {
-    font-size: 3.2em;
-    font-variation-settings: var(--casual);
-    font-weight: 850;
-    line-height: 1.05;
-    overflow-wrap: anywhere;
-  }
-  .lead {
-    font-size: 1.5em;
-    line-height: 1.3;
-  }
-  .qr {
-    width: 100%;
-    max-width: 62vmin;
-    aspect-ratio: 1;
-    image-rendering: pixelated;
-  }
-  .url {
-    font-size: 2em;
-    font-weight: 750;
-    font-variation-settings: var(--casual);
-    overflow-wrap: anywhere;
-  }
-
-  main {
-    min-width: 0;
-    padding: 6vmin 5vmin;
-    display: flex;
-    flex-direction: column;
-    gap: 5vmin;
-    overflow: hidden;
-  }
-
-  .now {
-    display: flex;
-    flex-direction: column;
     gap: 3vmin;
   }
   .np {
     display: flex;
-    align-items: center;
-    gap: 4vmin;
+    flex-direction: column;
+    gap: 3.5vmin;
+    min-height: 0;
   }
-  .art {
-    flex: none;
-    width: 34vmin;
-    height: 34vmin;
-  }
-  .art :global(.art) {
-    width: 100% !important;
-    height: 100% !important;
-    border-radius: 1.2vmin;
+  .cover {
+    width: min(52vmin, 100%);
+    border-radius: 0.4rem;
+    box-shadow: 0 2vmin 6vmin rgb(0 0 0 / 0.45);
+    --art-radius: 0.4rem;
   }
   .meta {
-    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.4em;
+    gap: 0.6rem;
+    min-width: 0;
   }
   h2 {
-    font-size: 4em;
-    font-variation-settings: var(--casual);
-    font-weight: 850;
-    line-height: 1.05;
+    font-size: 3.5rem;
+    line-height: 1.08;
+    letter-spacing: -0.025em;
     overflow-wrap: anywhere;
     display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
   .artist {
-    font-size: 2em;
+    font-size: 1.75rem;
+    font-weight: 550;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
   }
   .pick {
-    font-size: 1.2em;
-    color: var(--fur);
-  }
-  .idle {
-    font-size: 4.5em;
+    font-size: 1.125rem;
+    color: var(--text-2);
   }
   .progress {
-    font-size: 1.3em;
+    --bar: 0.35rem;
+    max-width: 52rem;
+    font-size: 1.125rem;
   }
-  .progress :global(.band) {
-    height: 1.6vmin;
-    min-height: 10px;
+  .empty-now {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
   }
-  .progress :global(.times) {
-    font-size: 0.9em;
+  .empty-now h2 {
+    margin-top: 1.5rem;
+    font-size: 4rem;
   }
 
+  /* ---------- side column: join card and up next ---------- */
+  .side {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3vmin;
+  }
+  .card {
+    border-radius: 1.2vmin;
+    background: rgb(0 0 0 / 0.38);
+    -webkit-backdrop-filter: blur(30px);
+    backdrop-filter: blur(30px);
+    padding: 3vmin;
+  }
+  .join {
+    display: flex;
+    align-items: center;
+    gap: 3vmin;
+  }
+  .join-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .join h1 {
+    font-size: 2.25rem;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+  .lead {
+    font-size: 1.125rem;
+    color: var(--text-2);
+  }
+  .url {
+    font-size: 1.375rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .qr {
+    flex: none;
+    width: 30vmin;
+    padding: 1.2vmin;
+    border-radius: 1vmin;
+    background: #fff;
+  }
+  .qr img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    image-rendering: pixelated;
+  }
   .next {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    gap: 0.75rem;
+    padding-inline: 2vmin;
   }
-  h3 {
-    font-size: 1.6em;
-    font-variation-settings: var(--casual);
-    font-weight: 800;
-    margin-bottom: 0.5em;
+  .next h3 {
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
   }
   .fit {
     flex: 1;
@@ -280,98 +321,81 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    overflow: hidden;
   }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 1em;
-    padding: 0.55em 0;
-    border-bottom: 1px solid var(--root);
+  .next :global(.row:hover) {
+    background: none;
   }
-  li :global(.art) {
-    width: 2.8em !important;
-    height: 2.8em !important;
+  .next :global(.art) {
+    width: 3rem;
+    height: 3rem;
   }
-  .text {
-    flex: 1;
-    min-width: 0;
+  .next {
+    --title-size: 1.125rem;
   }
-  .text p {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .title {
-    font-size: 1.3em;
-    font-weight: 650;
-  }
-  .sub {
-    color: var(--fur);
-  }
-  .by {
-    margin-left: 1.2em;
+  .votes :global(svg) {
+    width: 0.85em;
+    height: 0.85em;
   }
   .votes {
-    flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 0.2em;
-    padding: 0.25em 0.7em;
-    border-radius: 999px;
-    background: var(--lantern);
-    color: var(--lantern-ink);
-    font-weight: 750;
-    font-size: 1.2em;
+    gap: 0.2rem;
+    padding: 0.2rem 0.65rem;
+    border-radius: var(--pill);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
-  }
-  .votes svg {
-    width: 0.9em;
-    fill: currentColor;
   }
   .empty,
   .more {
-    color: var(--fur);
-    font-size: 1.2em;
-    padding-top: 0.6em;
+    padding: 0.5rem 0.75rem;
+    color: var(--text-2);
+    font-size: 1.0625rem;
   }
+
+  /* Nothing playing or queued: the QR code is the whole point, so make it big. */
+  .idle .join {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+  .idle .qr {
+    width: min(48vmin, 100%);
+    align-self: center;
+  }
+  .idle .next {
+    flex: none;
+  }
+
   .status {
     position: fixed;
     right: 2vmin;
     bottom: 2vmin;
-    padding: 0.5em 1em;
-    border-radius: 999px;
-    background: var(--burrow);
-    color: var(--fur);
+    padding: 0.5rem 1rem;
+    border-radius: var(--pill);
+    background: rgb(0 0 0 / 0.6);
+    color: var(--text-2);
   }
   .hint {
-    background: var(--root);
-    color: var(--stripe);
+    background: var(--surface-3);
+    color: var(--text);
   }
 
-  /* Portrait screens: stack everything, QR at the bottom. */
+  /* Portrait screens: now playing on top, the queue, then the join card. */
   @media (orientation: portrait) {
     .display {
       grid-template-columns: 1fr;
-      grid-template-rows: 1fr auto;
+      grid-template-rows: auto minmax(0, 1fr);
     }
-    .join {
-      order: 2;
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      padding: 4vmin;
+    .cover {
+      width: min(34vh, 100%);
     }
-    .join h1,
-    .join .lead {
-      flex-basis: 100%;
+    .side {
+      flex-direction: column-reverse;
     }
     .qr {
-      width: 32vmin;
-    }
-    .art {
-      width: 28vmin;
-      height: 28vmin;
+      width: 24vmin;
     }
   }
 </style>

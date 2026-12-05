@@ -1,25 +1,37 @@
-/* Badger Audio — night woodland. One family (Recursive): casual for song titles, linear for UI. */
+/*
+ * Badger Audio. Modelled on TIDAL's desktop and mobile apps: black surfaces, white type with
+ * translucent secondary text, 48px track rows, white pill buttons and a thin progress bar.
+ * The cyan accent is used sparingly: the playing song, votes, the active nav item, focus.
+ * Values were measured from the TIDAL app (see docs/spikes.md).
+ */
 
 :root {
-  --moss: #1c2620; /* night moss: page */
-  --burrow: #26332b; /* raised surfaces, sheets */
-  --root: #33433a; /* dividers, inputs */
-  --fur: #8e978f; /* secondary text */
-  --stripe: #eef0ea; /* primary text, the badger stripe */
-  --lantern: #ffb547; /* votes, primary actions */
-  --lantern-ink: #2a1d05;
-  --coral: #ff7a6b; /* skip, remove, errors */
+  --bg: #000;
+  --card: #141414; /* cards, notices */
+  --surface: #18181b; /* sheets, player bar, raised panels */
+  --surface-2: #242429; /* inputs, avatars, artwork placeholder */
+  --surface-3: #303036;
+  --glass: rgb(255 255 255 / 0.08); /* secondary buttons */
+  --hover: rgb(255 255 255 / 0.1); /* row hover */
+  --selected: rgb(255 255 255 / 0.15); /* active nav item */
+  --line: rgb(255 255 255 / 0.1);
 
-  --casual: 'CASL' 1;
-  --linear: 'CASL' 0;
+  --text: #fff;
+  --text-2: rgb(255 255 255 / 0.6); /* artists, secondary info */
+  --text-3: #79777f; /* track numbers, times, labels */
 
-  --step--1: 0.8125rem;
-  --step-0: 1rem;
-  --step-1: 1.25rem;
-  --step-2: 1.625rem;
-  --step-3: 2.25rem;
+  --accent: #33ffee;
+  --accent-ink: #000;
+  --accent-soft: rgb(51 255 238 / 0.15);
+  --danger: #ff4242;
+  --danger-soft: rgb(255 66 66 / 0.15);
 
-  --gap: 1rem;
+  --r-xs: 4px;
+  --r-s: 6px;
+  --r-m: 8px;
+  --r-l: 12px;
+  --pill: 1000px;
+
   --edge: max(1rem, env(safe-area-inset-left));
 
   color-scheme: dark;
@@ -33,19 +45,21 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  background: var(--moss);
+  background: var(--bg);
 }
 
+/* No body background: <html> paints the black canvas, so backdrops with z-index: -1 show. */
 body {
   margin: 0;
   min-height: 100dvh;
-  background: var(--moss);
-  color: var(--stripe);
-  font-family: 'Recursive Variable', system-ui, sans-serif;
-  font-variation-settings: var(--linear);
-  font-size: var(--step-0);
-  line-height: 1.45;
+  color: var(--text);
+  font-family: 'Inter Variable', -apple-system, system-ui, sans-serif;
+  font-optical-sizing: auto;
+  font-size: 0.875rem;
+  font-weight: 450;
+  line-height: 1.43;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 h1,
@@ -53,23 +67,26 @@ h2,
 h3 {
   margin: 0;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 
 h2 {
-  font-size: var(--step-1);
-  font-variation-settings: var(--casual);
+  font-size: 1.1875rem; /* 19px, TIDAL's section headings */
 }
 
 p {
   margin: 0;
 }
 
+a {
+  color: inherit;
+}
+
 button,
 input,
 select {
   font: inherit;
-  font-variation-settings: inherit;
   color: inherit;
 }
 
@@ -83,34 +100,130 @@ button {
 
 button:disabled {
   cursor: default;
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 :focus-visible {
-  outline: 3px solid var(--lantern);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------- form controls ---------- */
 
 input[type='text'],
 input[type='url'],
 input[type='number'],
 select {
   width: 100%;
-  min-height: 3rem;
-  padding: 0.6rem 0.85rem;
-  border-radius: 0.6rem;
-  border: 2px solid var(--root);
-  background: var(--moss);
-  font-size: var(--step-0);
+  min-height: 2.75rem;
+  padding: 0.55rem 1rem;
+  border: 0;
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  font-size: 1rem; /* 16px keeps iOS from zooming in */
+  font-weight: 450;
+}
+
+input::placeholder {
+  color: var(--text-3);
 }
 
 input:focus-visible,
 select:focus-visible {
-  outline: none;
-  border-color: var(--lantern);
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }
 
-/* Buttons: pill for actions, so they read differently from square artwork. */
+select {
+  appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-opacity='.6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.85rem center;
+  background-size: 1rem;
+}
+
+/* A checkbox drawn as a switch (TIDAL's settings toggles). */
+input[type='checkbox'].switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 2.5rem;
+  height: 1.5rem;
+  margin: 0;
+  border-radius: var(--pill);
+  background: var(--surface-3);
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+input[type='checkbox'].switch::after {
+  content: '';
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 150ms;
+}
+input[type='checkbox'].switch:checked {
+  background: var(--accent);
+}
+input[type='checkbox'].switch:checked::after {
+  background: var(--accent-ink);
+  transform: translateX(1rem);
+}
+
+/* Thin range slider: white fill on a faint track, like TIDAL's volume. */
+input[type='range'] {
+  --fill: 50%;
+  appearance: none;
+  height: 1rem;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--text) var(--fill), rgb(255 255 255 / 0.15) var(--fill));
+}
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+input[type='range']:hover::-webkit-slider-thumb,
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.15);
+}
+input[type='range']::-moz-range-progress {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--text);
+}
+input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+/* ---------- buttons ---------- */
+
+/* Pill buttons, as TIDAL's Play / Shuffle. Default is the translucent secondary style. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -118,35 +231,129 @@ select:focus-visible {
   gap: 0.5rem;
   min-height: 3rem;
   padding: 0 1.25rem;
-  border-radius: 999px;
-  font-weight: 650;
-  background: var(--root);
-  color: var(--stripe);
+  border-radius: var(--pill);
+  background: var(--glass);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    transform 120ms;
+}
+.btn:not(:disabled):hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+.btn svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .btn-primary {
-  background: var(--lantern);
-  color: var(--lantern-ink);
+  background: var(--text);
+  color: #101010;
+}
+.btn-primary:not(:disabled):hover {
+  background: #e4e4e7;
 }
 
 .btn-danger {
   background: transparent;
-  color: var(--coral);
-  box-shadow: inset 0 0 0 2px currentColor;
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.btn-danger:not(:disabled):hover {
+  background: var(--danger-soft);
 }
 
 .btn-quiet {
   background: transparent;
-  color: var(--fur);
+  color: var(--text-2);
   padding: 0 0.75rem;
 }
+.btn-quiet:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.btn-small {
+  min-height: 2.25rem;
+  padding: 0 1rem;
+  font-size: 0.875rem;
+}
+
+/* Round icon-only button; give it an aria-label. */
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition:
+    background-color 120ms,
+    color 120ms,
+    transform 120ms;
+}
+.btn-icon:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.btn-icon:not(:disabled):active {
+  transform: scale(0.92);
+}
+.btn-icon svg {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.btn-icon.solid {
+  width: 3rem;
+  height: 3rem;
+  background: var(--text);
+  color: #101010;
+}
+.btn-icon.solid:not(:disabled):hover {
+  background: #e4e4e7;
+  color: #101010;
+}
+
+/* ---------- text helpers ---------- */
 
 .muted {
-  color: var(--fur);
+  color: var(--text-2);
 }
 
 .error {
-  color: var(--coral);
+  color: var(--danger);
+}
+
+/* Small caps label: "8 TRACKS (41:18)", table headers. */
+.eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+/* Inline notice: alerts, failed songs. */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--r-m);
+  background: var(--card);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.notice.error {
+  color: var(--text);
+  box-shadow: inset 3px 0 0 var(--danger);
 }
 
 .visually-hidden {
@@ -158,11 +365,18 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+/* Thin, dark scrollbars (desktop). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

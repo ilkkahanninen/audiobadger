@@ -1,0 +1,131 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import Artwork from './Artwork.svelte';
+  import Equalizer from './Equalizer.svelte';
+  import { clock } from './format';
+
+  /**
+   * One row of a tracklist, as in TIDAL: number, artwork, title over artist, optional columns,
+   * duration and actions. Render inside an <ol>. Column widths come from the parent through
+   * `--meta-w` and `--actions-w`, so a header row can line up with the rows.
+   */
+  let {
+    index,
+    title,
+    artist,
+    artworkUrl,
+    durationMs,
+    note,
+    playing = false,
+    paused = false,
+    pending = false,
+    compact = false,
+    meta,
+    actions,
+  }: {
+    index?: number;
+    title: string;
+    artist: string | null;
+    artworkUrl: string | null;
+    /** Omit to hide the time column. */
+    durationMs?: number | null;
+    note?: string;
+    playing?: boolean;
+    paused?: boolean;
+    pending?: boolean;
+    compact?: boolean;
+    meta?: Snippet;
+    actions?: Snippet;
+  } = $props();
+</script>
+
+<li class="row" class:playing class:pending class:compact>
+  {#if index !== undefined}
+    <span class="index">{#if playing}<Equalizer {paused} />{:else}{index}{/if}</span>
+  {/if}
+  <Artwork src={artworkUrl} size={compact ? 32 : 40} />
+  <div class="main">
+    <p class="title">{title}</p>
+    <p class="artist">{artist ?? 'Unknown artist'}</p>
+    {#if note}<p class="note">{note}</p>{/if}
+  </div>
+  {#if meta}<div class="meta">{@render meta()}</div>{/if}
+  {#if durationMs !== undefined}<span class="time">{clock(durationMs)}</span>{/if}
+  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+</li>
+
+<style>
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-height: 3.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-s);
+    transition: background-color 100ms;
+  }
+  .row:hover,
+  .row:focus-within {
+    background: var(--hover);
+  }
+  .row.compact {
+    min-height: 2.75rem;
+    padding-block: 0.3rem;
+  }
+  .pending {
+    opacity: 0.5;
+  }
+  .index {
+    flex: none;
+    width: 1.5rem;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .main {
+    flex: 1;
+    min-width: 0;
+  }
+  .main p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .title {
+    font-size: var(--title-size, 0.9375rem);
+    font-weight: 550;
+  }
+  .playing .title {
+    color: var(--accent);
+  }
+  .artist {
+    color: var(--text-2);
+  }
+  .note {
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
+    color: var(--text-3);
+  }
+  .meta {
+    flex: none;
+    width: var(--meta-w, auto);
+    min-width: 0;
+    color: var(--text-2);
+  }
+  .time {
+    flex: none;
+    width: 3rem;
+    text-align: right;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .actions {
+    flex: none;
+    width: var(--actions-w, auto);
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem;
+  }
+</style>

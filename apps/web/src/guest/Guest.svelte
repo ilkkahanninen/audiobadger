@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { PartyStateView } from '@badger/shared';
+  import Backdrop from '../lib/Backdrop.svelte';
+  import Icon from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
+  import Mark from '../lib/Mark.svelte';
   import AddSheet from './AddSheet.svelte';
   import Join from './Join.svelte';
   import NowPlaying from './NowPlaying.svelte';
@@ -26,10 +29,12 @@
 
   const s = $derived(live.state);
   const myWaiting = $derived(s ? s.queue.filter((q) => q.mine).length : 0);
+  const full = $derived(s ? myWaiting >= s.limits.maxQueuedPerUser : false);
 </script>
 
 {#if live.kicked}
   <main class="message">
+    <Mark size={40} />
     <h1>You’ve left the party.</h1>
     <p class="muted">The host removed you from this party.</p>
   </main>
@@ -38,12 +43,16 @@
 {:else if !s.me}
   <Join partyName={s.partyName} onJoined={joined} />
 {:else}
+  <div class="top" aria-hidden="true"><Backdrop src={s.nowPlaying?.artworkUrl ?? null} /></div>
   <header>
     <div class="brand">
-      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <Mark size={18} />
       <span>{s.partyName}</span>
     </div>
-    <span class="me muted">{s.me.nickname}{s.me.role === 'cohost' ? ' (co-host)' : ''}</span>
+    <span class="me">
+      <span class="avatar" aria-hidden="true">{s.me.nickname.slice(0, 1).toUpperCase()}</span>
+      {s.me.nickname}{s.me.role === 'cohost' ? ' (co-host)' : ''}
+    </span>
   </header>
 
   {#if !live.connected}
@@ -59,12 +68,12 @@
     {#if toast}
       <p class="toast" class:error={toast.error} role="status">{toast.text}</p>
     {/if}
-    <button
-      class="btn btn-primary add"
-      onclick={() => (adding = true)}
-      disabled={myWaiting >= s.limits.maxQueuedPerUser}
-    >
-      {myWaiting >= s.limits.maxQueuedPerUser ? `You have ${myWaiting} songs waiting` : 'Add a song'}
+    <button class="btn btn-primary add" onclick={() => (adding = true)} disabled={full}>
+      {#if full}
+        You have {myWaiting} songs waiting
+      {:else}
+        <Icon name="plus" /> Add a song
+      {/if}
     </button>
   </div>
 
@@ -77,100 +86,121 @@
 {/if}
 
 <style>
+  /* The current song's artwork behind the header and now playing, fading into black. */
+  .top {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: min(46rem, 100dvh);
+    z-index: -1;
+    isolation: isolate;
+  }
   header {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: 3;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 1rem;
-    padding: calc(0.75rem + env(safe-area-inset-top)) var(--edge) 0.75rem;
-    background: var(--moss);
-    border-bottom: 1px solid var(--root);
+    padding: calc(0.625rem + env(safe-area-inset-top)) var(--edge) 0.625rem;
+    background: rgb(0 0 0 / 0.7);
+    -webkit-backdrop-filter: blur(24px) saturate(1.4);
+    backdrop-filter: blur(24px) saturate(1.4);
   }
   .brand {
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    font-weight: 750;
-    font-variation-settings: var(--casual);
     min-width: 0;
+    font-size: 1rem;
+    font-weight: 650;
   }
-  .brand span:last-child {
+  .brand span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .mark {
-    display: flex;
-    gap: 2px;
-    height: 1.2rem;
-  }
-  .mark i {
-    width: 0.38rem;
-    border-radius: 999px;
-    background: var(--stripe);
-  }
-  .mark i:nth-child(2) {
-    width: 0.24rem;
-    background: var(--lantern);
-  }
   .me {
-    font-size: var(--step--1);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.75rem 0.25rem 0.25rem;
+    border-radius: var(--pill);
+    background: var(--glass);
+    font-size: 0.8125rem;
+    font-weight: 550;
     white-space: nowrap;
+  }
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--surface-3);
+    font-size: 0.75rem;
+    font-weight: 700;
   }
   main {
     max-width: 40rem;
     margin: 0 auto;
-    padding-bottom: 7rem;
+    padding-bottom: 8rem;
+    font-size: 0.9375rem;
   }
   .message {
-    padding: 20vh var(--edge);
+    padding: 22vh var(--edge);
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    align-items: center;
+    text-align: center;
+    gap: 0.75rem;
   }
   .message h1 {
-    font-variation-settings: var(--casual);
-    font-size: var(--step-2);
+    margin-top: 0.75rem;
+    font-size: 1.75rem;
   }
   .offline {
-    margin: 0;
+    position: sticky;
+    top: calc(3.25rem + env(safe-area-inset-top));
+    z-index: 2;
     padding: 0.4rem var(--edge);
-    background: var(--burrow);
-    color: var(--fur);
-    font-size: var(--step--1);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 0.8125rem;
     text-align: center;
   }
   .dock {
     position: fixed;
     inset: auto 0 0 0;
-    padding: 0.75rem var(--edge) calc(0.75rem + env(safe-area-inset-bottom));
-    background: linear-gradient(to top, var(--moss) 70%, transparent);
+    z-index: 3;
+    padding: 2rem var(--edge) calc(1rem + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, var(--bg) 55%, transparent);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.75rem;
+    pointer-events: none;
+  }
+  .dock > * {
+    pointer-events: auto;
   }
   .add {
     width: 100%;
     max-width: 34rem;
-    min-height: 3.5rem;
-    font-size: var(--step-1);
-    font-variation-settings: var(--casual);
+    min-height: 3.25rem;
+    font-size: 1.0625rem;
   }
   .toast {
-    max-width: 34rem;
     width: 100%;
-    padding: 0.7rem 1rem;
-    border-radius: 0.6rem;
-    background: var(--stripe);
-    color: var(--moss);
-    font-weight: 600;
-    font-size: 0.9375rem;
+    max-width: 34rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--r-m);
+    background: var(--surface-3);
+    font-weight: 550;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
   }
   .toast.error {
-    background: var(--coral);
+    background: var(--danger);
+    color: #fff;
   }
 </style>

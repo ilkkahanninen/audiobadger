@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { QueueItemView } from '@badger/shared';
   import { api } from '../lib/api';
-  import Artwork from '../lib/Artwork.svelte';
   import { clock, sourceLabel } from '../lib/format';
+  import Icon from '../lib/Icon.svelte';
+  import TrackRow from '../lib/TrackRow.svelte';
 
   let {
     queue,
@@ -66,57 +67,65 @@
 
   function note(item: QueueItemView): string {
     if (item.status === 'pending') return item.fallback ? 'Finding it on YouTube…' : 'Getting it ready…';
-    const from = item.fallback ? 'via YouTube' : `from ${sourceLabel(item.sourceKind, item.url)}`;
-    return `${item.mine ? 'Your pick' : `${item.addedBy.nickname}’s pick`}, ${from}`;
+    const parts = [
+      item.mine ? 'Your pick' : `${item.addedBy.nickname}’s pick`,
+      item.fallback ? 'YouTube' : sourceLabel(item.sourceKind, item.url),
+    ];
+    if (item.durationMs) parts.push(clock(item.durationMs));
+    return parts.join(' · ');
   }
 </script>
 
 {#each failed as f (f.id)}
-  <div class="failed" role="alert">
+  <div class="notice error failed" role="alert">
     <p><strong>Couldn’t add “{f.title}”.</strong> {f.error}</p>
-    <button class="btn-quiet btn" onclick={() => dismiss(f.id)}>Dismiss</button>
+    <button class="btn btn-quiet btn-small" onclick={() => dismiss(f.id)}>Dismiss</button>
   </div>
 {/each}
 
 <section class="queue" aria-labelledby="next-heading">
-  <h2 id="next-heading">Up next</h2>
+  <div class="heading">
+    <h2 id="next-heading">Up next</h2>
+    {#if queue.length > 0}<span class="eyebrow">{queue.length} {queue.length === 1 ? 'song' : 'songs'}</span>{/if}
+  </div>
   {#if queue.length === 0}
     <p class="empty muted">The queue is empty. The next song is yours to pick.</p>
   {:else}
     <ol>
-      {#each queue as item (item.id)}
-        <li class:pending={item.status === 'pending'}>
-          <Artwork src={item.artworkUrl} />
-          <div class="text">
-            <p class="title">{item.title}</p>
-            <p class="artist">
-              {item.artist ?? 'Unknown artist'}
-              {#if item.durationMs}<span class="muted dur">{clock(item.durationMs)}</span>{/if}
-            </p>
-            <p class="note muted">{note(item)}</p>
-          </div>
-          {#if item.mine}
-            <button
-              class="remove"
-              class:confirm={confirmRemove === item.id}
-              onclick={() => remove(item)}
-              aria-label={confirmRemove === item.id ? `Confirm removing ${item.title}` : `Remove ${item.title}`}
-            >
-              {confirmRemove === item.id ? 'Remove?' : '✕'}
-            </button>
-          {:else}
-            <button
-              class="vote"
-              class:on={voted(item)}
-              aria-pressed={voted(item)}
-              aria-label="{voted(item) ? 'Remove your vote for' : 'Vote for'} {item.title}, {voteCount(item)} votes"
-              onclick={() => toggleVote(item)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l7 9H5z" /></svg>
-              <span>{voteCount(item)}</span>
-            </button>
-          {/if}
-        </li>
+      {#each queue as item, i (item.id)}
+        <TrackRow
+          index={i + 1}
+          title={item.title}
+          artist={item.artist}
+          artworkUrl={item.artworkUrl}
+          note={note(item)}
+          pending={item.status === 'pending'}
+        >
+          {#snippet actions()}
+            {#if item.mine}
+              {#if confirmRemove === item.id}
+                <button class="btn btn-danger btn-small" onclick={() => remove(item)} aria-label="Confirm removing {item.title}">
+                  Remove?
+                </button>
+              {:else}
+                <button class="btn-icon" onclick={() => remove(item)} aria-label="Remove {item.title}">
+                  <Icon name="close" />
+                </button>
+              {/if}
+            {:else}
+              <button
+                class="vote"
+                class:on={voted(item)}
+                aria-pressed={voted(item)}
+                aria-label="{voted(item) ? 'Remove your vote for' : 'Vote for'} {item.title}, {voteCount(item)} votes"
+                onclick={() => toggleVote(item)}
+              >
+                <Icon name="up" size={16} />
+                <span>{voteCount(item)}</span>
+              </button>
+            {/if}
+          {/snippet}
+        </TrackRow>
       {/each}
     </ol>
   {/if}
@@ -124,18 +133,16 @@
 
 {#if recent.length > 0}
   <details class="recent">
-    <summary>Played earlier</summary>
+    <summary><h2>Played earlier</h2><span class="chevron" aria-hidden="true"></span></summary>
     <ol>
       {#each recent as item (item.id)}
-        <li>
-          <Artwork src={item.artworkUrl} size={36} />
-          <div class="text">
-            <p class="title">{item.title}</p>
-            <p class="note muted">
-              {item.artist ? `${item.artist}, ` : ''}{item.mine ? 'your pick' : `${item.addedBy.nickname}’s pick`}{item.status === 'skipped' ? ' (skipped)' : ''}
-            </p>
-          </div>
-        </li>
+        <TrackRow
+          compact
+          title={item.title}
+          artist={item.artist}
+          artworkUrl={item.artworkUrl}
+          note="{item.mine ? 'Your pick' : `${item.addedBy.nickname}’s pick`}{item.status === 'skipped' ? ' · skipped' : ''}"
+        />
       {/each}
     </ol>
   </details>
@@ -144,133 +151,86 @@
 <style>
   .queue,
   .recent {
-    padding: 0 var(--edge);
+    padding: 0 calc(var(--edge) - 0.75rem);
   }
-  h2 {
-    padding: 1.25rem 0 0.5rem;
+  .heading,
+  summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 1rem 0.75rem 0.5rem;
   }
   ol {
     list-style: none;
     margin: 0;
     padding: 0;
   }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 0.85rem;
-    padding: 0.7rem 0;
-    border-bottom: 1px solid var(--root);
-  }
-  li:last-child {
-    border-bottom: 0;
-  }
-  li.pending {
-    opacity: 0.6;
-  }
-  .text {
-    flex: 1;
-    min-width: 0;
-  }
-  .text p {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .title {
-    font-weight: 650;
-  }
-  .artist {
-    font-size: 0.9375rem;
-  }
-  .note {
-    font-size: var(--step--1);
-  }
-  .dur {
-    margin-left: 0.35rem;
-    font-size: var(--step--1);
-    font-variant-numeric: tabular-nums;
-  }
   .empty {
-    padding: 0.5rem 0 1rem;
+    padding: 0.5rem 0.75rem 1rem;
+  }
+  .failed {
+    margin: 0.75rem var(--edge) 0;
+  }
+  .failed p {
+    flex: 1;
+    font-size: 0.875rem;
   }
 
   .vote {
-    flex: none;
-    width: 3.25rem;
-    height: 3.25rem;
-    border-radius: 0.8rem;
-    display: flex;
-    flex-direction: column;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.05rem;
-    color: var(--fur);
-    box-shadow: inset 0 0 0 2px var(--root);
-    font-weight: 700;
+    gap: 0.3rem;
+    min-width: 3.5rem;
+    height: 2.5rem;
+    padding: 0 0.85rem;
+    border-radius: var(--pill);
+    background: var(--glass);
+    color: var(--text-2);
+    font-weight: 650;
     font-variant-numeric: tabular-nums;
     transition:
       background-color 120ms,
       color 120ms,
       transform 120ms;
   }
-  .vote svg {
-    width: 1.1rem;
-    fill: currentColor;
+  .vote:hover {
+    color: var(--text);
   }
   .vote.on {
-    background: var(--lantern);
-    color: var(--lantern-ink);
-    box-shadow: none;
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .vote:active {
     transform: scale(0.94);
   }
 
-  .remove {
-    flex: none;
-    min-width: 3.25rem;
-    height: 3.25rem;
-    padding: 0 0.6rem;
-    border-radius: 0.8rem;
-    color: var(--fur);
-    font-size: 1.1rem;
-  }
-  .remove.confirm {
-    color: var(--coral);
-    font-size: var(--step--1);
-    font-weight: 700;
-    box-shadow: inset 0 0 0 2px var(--coral);
-  }
-
-  .failed {
-    margin: 0.75rem var(--edge) 0;
-    padding: 0.75rem 0.9rem;
-    border-radius: 0.6rem;
-    border-left: 4px solid var(--coral);
-    background: var(--burrow);
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .failed p {
-    flex: 1;
-    font-size: 0.9375rem;
-  }
-
   .recent {
-    margin-top: 1rem;
-    color: var(--fur);
+    margin-top: 0.5rem;
   }
-  .recent summary {
+  summary {
     cursor: pointer;
-    padding: 0.75rem 0;
-    font-weight: 600;
+    list-style: none;
+    align-items: center;
   }
-  .recent li {
-    padding: 0.45rem 0;
+  summary::-webkit-details-marker {
+    display: none;
   }
-  .recent .title {
-    font-weight: 500;
-    color: var(--stripe);
+  summary h2 {
+    color: var(--text-2);
+  }
+  .chevron {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-right: 2px solid var(--text-3);
+    border-bottom: 2px solid var(--text-3);
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 150ms;
+  }
+  details[open] .chevron {
+    transform: translateY(2px) rotate(-135deg);
+  }
+  .recent :global(.row) {
+    opacity: 0.75;
   }
 </style>

@@ -3,7 +3,7 @@
   import { api } from '../lib/api';
   import Artwork from '../lib/Artwork.svelte';
   import { sourceLabel } from '../lib/format';
-  import Stripe from '../lib/Stripe.svelte';
+  import Progress from '../lib/Progress.svelte';
 
   let { np, clockOffset, onError }: { np: NowPlayingView | null; clockOffset: number; onError: (msg: string) => void } =
     $props();
@@ -21,19 +21,21 @@
   }
 </script>
 
+<!-- Like TIDAL's mobile album page: a centered cover (the page draws the blurred artwork behind it). -->
 <section class="now" aria-labelledby="now-title">
   {#if np}
-    <div class="head">
-      <Artwork src={np.artworkUrl} size={104} />
-      <div class="meta">
-        <h2 id="now-title" class="title">{np.title}</h2>
-        {#if np.artist}<p class="artist">{np.artist}</p>{/if}
-        <p class="pick muted">
-          {np.mine ? 'Your pick' : `${np.addedBy.nickname}’s pick`}, from {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
-        </p>
-      </div>
+    <p class="eyebrow">Now playing</p>
+    <div class="cover"><Artwork src={np.artworkUrl} size={288} fluid /></div>
+    <div class="meta">
+      <h1 id="now-title" class="title">{np.title}</h1>
+      {#if np.artist}<p class="artist">{np.artist}</p>{/if}
+      <p class="pick">
+        {np.mine ? 'Your pick' : `${np.addedBy.nickname}’s pick`} · {np.fallback ? 'YouTube' : sourceLabel(np.sourceKind, np.url)}
+      </p>
     </div>
-    <Stripe positionMs={np.positionMs} durationMs={np.durationMs} sampledAt={np.sampledAt} paused={np.paused} {clockOffset} />
+    <div class="progress">
+      <Progress positionMs={np.positionMs} durationMs={np.durationMs} sampledAt={np.sampledAt} paused={np.paused} {clockOffset} />
+    </div>
     <div class="skip">
       {#if np.canSkipNow}
         <button class="btn btn-danger" disabled={busy} onclick={() => skip(true)}>
@@ -49,37 +51,39 @@
         >
           {np.skipVotedByMe ? 'Voted to skip' : 'Vote to skip'}
         </button>
-        <span class="muted">{np.skipVotes} of {np.skipNeeded} {np.skipNeeded === 1 ? 'vote' : 'votes'}</span>
+        <span class="count">{np.skipVotes} of {np.skipNeeded} {np.skipNeeded === 1 ? 'vote' : 'votes'}</span>
       {/if}
     </div>
   {:else}
-    <h2 id="now-title" class="title idle">Silence, for now.</h2>
-    <p class="muted">Add a song and it starts playing right away.</p>
+    <h1 id="now-title" class="title idle">Silence, for now.</h1>
+    <p class="artist">Add a song and it starts playing right away.</p>
   {/if}
 </section>
 
 <style>
   .now {
-    padding: 1.25rem var(--edge) 1.5rem;
     display: flex;
     flex-direction: column;
-    gap: 1.1rem;
-  }
-  .head {
-    display: flex;
+    align-items: center;
     gap: 1rem;
-    align-items: flex-start;
+    padding: 1.25rem var(--edge) 1.5rem;
+    text-align: center;
+  }
+  .cover {
+    width: min(58vw, 15rem);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+    border-radius: var(--r-xs);
   }
   .meta {
-    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 100%;
   }
   .title {
-    font-size: var(--step-2);
-    font-variation-settings: var(--casual);
-    font-weight: 800;
+    font-size: 1.625rem;
+    line-height: 1.2;
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 3;
@@ -88,26 +92,40 @@
     overflow: hidden;
   }
   .title.idle {
-    font-size: var(--step-3);
+    margin-top: 3rem;
+    font-size: 2rem;
   }
   .artist {
-    font-size: var(--step-1);
+    font-size: 1.0625rem;
+    color: var(--text-2);
     overflow-wrap: anywhere;
   }
   .pick {
-    font-size: var(--step--1);
+    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+  .progress {
+    width: 100%;
+    font-size: 0.75rem;
   }
   .skip {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
+    justify-content: center;
+    gap: 1rem;
     flex-wrap: wrap;
   }
-  .skip .muted {
-    font-size: var(--step--1);
+  .count {
+    font-size: 0.8125rem;
+    color: var(--text-2);
   }
   .voted {
-    background: var(--coral);
-    color: var(--moss);
+    background: var(--accent-soft);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  .voted:not(:disabled):hover {
+    background: var(--accent-soft);
   }
 </style>
