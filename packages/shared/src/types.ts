@@ -58,6 +58,19 @@ export interface CollectionTrackView {
   problem: string | null;
 }
 
+/** A song found by searching, to add through its link. */
+export interface SearchResultView {
+  link: string;
+  title: string;
+  artist: string | null;
+  artworkUrl: string | null;
+  durationMs: number | null;
+  /** Why it can't be added, e.g. it's too long. */
+  problem: string | null;
+  /** It's already playing, or waiting as this guest's pick or someone else's (adding it again votes for it). */
+  inQueue: 'playing' | 'yours' | 'waiting' | null;
+}
+
 export interface NowPlayingView extends QueueItemView {
   startedAt: number;
   positionMs: number;
@@ -82,6 +95,8 @@ export interface PartyStateView {
   myFailed: QueueItemView[];
   recent: QueueItemView[];
   limits: { maxQueuedPerUser: number; maxUploadMb: number; maxDurationMin: number };
+  /** Songs can be searched for (on YouTube), not only added by link. */
+  canSearch: boolean;
   serverTime: number;
 }
 
@@ -252,6 +267,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const joinSchema = z.object({ nickname: z.string().trim().min(1).max(24) });
 export const addLinkSchema = z.object({ link: z.string().trim().min(1).max(2000) });
+export const searchSchema = z.object({ q: z.string().trim().min(1).max(200) });
 export const voteSchema = z.object({ vote: z.boolean() });
 export const renameSchema = z.object({ nickname: z.string().trim().min(1).max(24) });
 export const roleSchema = z.object({ role: z.enum(['guest', 'cohost']) });

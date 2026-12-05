@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../config.ts';
 import { openDb } from '../db/db.ts';
 import { Store } from '../db/store.ts';
-import type { YtDlp, YtInfo } from '../media/ytdlp.ts';
+import { YtDlpError, type YtDlp, type YtInfo, type YtSearchResult } from '../media/ytdlp.ts';
 import type { Collection } from '../resolve/collections.ts';
 import { SourceMonitor } from '../sources.ts';
 import { QueueService, UserError } from './queue-service.ts';
@@ -34,7 +34,7 @@ const playlist: Collection = {
 
 function song(id: string): YtInfo {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  return { sourceRef: `youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false };
+  return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false };
 }
 
 function setup() {
@@ -43,13 +43,33 @@ function setup() {
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
   );
   // Downloads never finish, so added songs stay waiting.
-  const ytdlp = { resolve, download: () => new Promise(() => {}), search: async () => [], version: async () => '1' } as unknown as YtDlp;
+  const search = vi.fn(async (_query: string, _count?: number): Promise<YtSearchResult[]> => found);
+  const ytdlp = { resolve, download: () => new Promise(() => {}), search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
   const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent);
   const user = store.createUser('ann', 'hash-ann');
-  return { store, queue, resolve, user };
+  return { store, queue, resolve, search, user };
 }
+
+const found: YtSearchResult[] = [
+  {
+    id: 'dQw4w9WgXcQ',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    title: 'Never Gonna Give You Up',
+    channel: 'Rick Astley - Topic',
+    durationMs: 213_000,
+    artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+  },
+  {
+    id: 'ddddddddddd',
+    url: 'https://www.youtube.com/watch?v=ddddddddddd',
+    title: 'Ten hours of it',
+    channel: 'Someone',
+    durationMs: 36_000_000,
+    artworkUrl: null,
+  },
+];
 
 const PLAYLIST_LINK = 'https://www.youtube.com/playlist?list=PLx';
 
@@ -130,5 +150,49 @@ describe('addLink', () => {
       'That\'s a Spotify album, not a song. Share a single song instead.',
     );
     expect(collections.spotify).not.toHaveBeenCalled();
+  });
+});
+
+describe('search', () => {
+  it('finds songs on YouTube, marking those too long or already queued', async () => {
+    const { store, queue, search, user } = setup();
+    await queue.submitLink(user, 'https://www.youtube.com/watch?v=ddddddddddd');
+    expect(await queue.search(store.createUser('bob', 'hash-bob'), '  never   gonna ')).toEqual([
+      {
+        link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        title: 'Never Gonna Give You Up',
+        artist: 'Rick Astley',
+        artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+        durationMs: 213_000,
+        problem: null,
+        inQueue: null,
+      },
+      {
+        link: 'https://www.youtube.com/watch?v=ddddddddddd',
+        title: 'Ten hours of it',
+        artist: 'Someone',
+        artworkUrl: null,
+        durationMs: 36_000_000,
+        problem: 'Longer than 12 minutes',
+        inQueue: 'waiting',
+      },
+    ]);
+    expect(search).toHaveBeenCalledWith('never gonna', 12);
+  });
+
+  it('remembers results for a while, but not whether songs are queued', async () => {
+    const { queue, search, user } = setup();
+    await queue.search(user, 'Never Gonna');
+    await queue.submitLink(user, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    const again = await queue.search(user, 'never  gonna');
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(again[0]!.inQueue).toBe('yours');
+  });
+
+  it('explains a failed search', async () => {
+    const { queue, search, user } = setup();
+    search.mockRejectedValueOnce(new YtDlpError('HTTP Error 429'));
+    await expect(queue.search(user, 'anything')).rejects.toThrow('Searching isn’t working right now. Paste a link instead.');
+    await expect(queue.search(user, '   ')).rejects.toThrow(UserError);
   });
 });

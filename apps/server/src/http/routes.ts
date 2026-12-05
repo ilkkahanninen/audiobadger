@@ -13,6 +13,7 @@ import {
   joinSchema,
   renameSchema,
   roleSchema,
+  searchSchema,
   settingsSchema,
   volumeSchema,
   voteSchema,
@@ -107,6 +108,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     if ('collection' in result) return result;
     const { item, duplicate, voted } = result;
     return { itemId: item.id, duplicate, voted, title: item.title };
+  });
+
+  app.get('/api/search', async (req) => {
+    const user = requireUser(req, party);
+    const { q } = searchSchema.parse(req.query);
+    return { results: await party.queue.search(user, q) };
   });
 
   app.post('/api/uploads', async (req) => {

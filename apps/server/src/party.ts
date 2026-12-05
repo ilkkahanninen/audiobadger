@@ -229,6 +229,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
         : [],
       recent: base.recent.map((i) => ({ ...view(i, new Set()), addable: i.url !== null || i.filePath !== null })),
       limits: { maxQueuedPerUser: s.maxQueuedPerUser, maxUploadMb: s.maxUploadMb, maxDurationMin: s.maxDurationMin },
+      canSearch: this.sources.isOk('ytdlp'),
       serverTime: Date.now(),
     };
   }

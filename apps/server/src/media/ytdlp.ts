@@ -19,6 +19,7 @@ export interface YtSearchResult {
   title: string;
   channel: string | null;
   durationMs: number | null;
+  artworkUrl: string | null;
 }
 
 export class YtDlpError extends Error {}
@@ -163,20 +164,7 @@ export class YtDlp {
       [...this.baseArgs(), '-J', '--flat-playlist', '--', `ytsearch${count}:${query}`],
       60_000,
     );
-    const j = JSON.parse(stdout) as { entries?: Record<string, unknown>[] };
-    return (j.entries ?? []).flatMap((e) => {
-      const id = typeof e.id === 'string' ? e.id : null;
-      if (!id) return [];
-      return [
-        {
-          id,
-          url: `https://www.youtube.com/watch?v=${id}`,
-          title: typeof e.title === 'string' ? e.title : '',
-          channel: typeof e.channel === 'string' ? e.channel : typeof e.uploader === 'string' ? e.uploader : null,
-          durationMs: typeof e.duration === 'number' ? Math.round(e.duration * 1000) : null,
-        },
-      ];
-    });
+    return searchResultsFromJson(JSON.parse(stdout) as Record<string, unknown>);
   }
 
   private async exec(args: string[], timeoutMs: number) {
@@ -238,4 +226,24 @@ function titleFromUrl(link: string): string | null {
   if (!last) return null;
   const words = decodeURIComponent(last).replace(/[-_]+/g, ' ').trim();
   return words ? words[0]!.toUpperCase() + words.slice(1) : null;
+}
+
+/** YouTube search results from `yt-dlp -J --flat-playlist ytsearchN:…`. Live streams can't be queued, so they're left out. */
+export function searchResultsFromJson(j: Record<string, unknown>): YtSearchResult[] {
+  const entries = (Array.isArray(j.entries) ? j.entries : []) as Record<string, unknown>[];
+  return entries.flatMap((e) => {
+    const id = typeof e.id === 'string' ? e.id : null;
+    if (!id || e.live_status === 'is_live' || e.live_status === 'is_upcoming') return [];
+    return [
+      {
+        id,
+        url: `https://www.youtube.com/watch?v=${id}`,
+        title: typeof e.title === 'string' ? e.title : '',
+        channel: typeof e.channel === 'string' ? e.channel : typeof e.uploader === 'string' ? e.uploader : null,
+        durationMs: typeof e.duration === 'number' ? Math.round(e.duration * 1000) : null,
+        // The medium thumbnail has no black bars, so it crops well into a square.
+        artworkUrl: /^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : null,
+      },
+    ];
+  });
 }

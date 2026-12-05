@@ -47,6 +47,6 @@ describe('pickBestMatch', () => {
       { id: 'c', url: '', title: 'Never Gonna Give You Up', channel: 'Rick Astley - Topic', durationMs: 213_000 },
       { id: 'd', url: '', title: 'Rick Astley - Never Gonna Give You Up (Official Music Video)', channel: 'Rick Astley', durationMs: 212_000 },
     ];
-    expect(['c', 'd']).toContain(pickBestMatch(target, results)?.id);
+    expect(['c', 'd']).toContain(pickBestMatch(target, results.map((r) => ({ ...r, artworkUrl: null })))?.id);
   });
 });

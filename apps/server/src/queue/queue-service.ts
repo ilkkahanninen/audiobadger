@@ -3,13 +3,13 @@ import { EventEmitter } from 'node:events';
 import { constants, existsSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import { parseLink, type CollectionView, type Settings, type SourceKind } from '@badger/shared';
+import { parseLink, type CollectionView, type SearchResultView, type Settings, type SourceKind } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
-import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
+import { YtDlpError, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
 import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
 import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
@@ -44,6 +44,11 @@ export interface Listed {
  */
 export type NativeCheck = (provider: 'spotify' | 'tidal', meta: TrackMetadata) => Promise<true | string>;
 
+/** How many songs a search shows, and how long the same search is answered from memory. */
+const SEARCH_RESULTS = 12;
+const SEARCH_CACHE_MS = 10 * 60_000;
+const SEARCH_CACHE_SIZE = 100;
+
 interface Logger {
   info(obj: unknown, msg?: string): void;
   warn(obj: unknown, msg?: string): void;
@@ -56,6 +61,8 @@ interface Logger {
  */
 export class QueueService extends EventEmitter<{ changed: [] }> {
   private readonly downloads = new Semaphore(2);
+  private readonly searches = new Semaphore(2);
+  private readonly searchCache = new Map<string, { at: number; results: YtSearchResult[] }>();
   private readonly inFlight = new Set<number>();
 
   constructor(
@@ -128,20 +135,55 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   /** What the guest picks songs from; each picked song is then added through its own link. */
   private collectionView(user: User, sourceKind: SourceKind, c: Collection, settings: Settings): CollectionView {
     if (c.tracks.length === 0) throw new UserError(`That ${c.kind} has no songs that can be added.`);
-    const maxMs = settings.maxDurationMin * 60_000;
     return {
       kind: c.kind,
       title: c.title,
       by: c.by,
       artworkUrl: c.artworkUrl,
       sourceKind,
-      tracks: c.tracks.map((t) => ({
-        ...t,
-        problem: t.durationMs !== null && t.durationMs > maxMs ? `Longer than ${settings.maxDurationMin} minutes` : null,
-      })),
+      tracks: c.tracks.map((t) => ({ ...t, problem: tooLong(t.durationMs, settings) })),
       truncated: c.truncated,
       room: Math.max(0, settings.maxQueuedPerUser - this.store.countActiveForUser(user.id)),
     };
+  }
+
+  // ---------- searching ----------
+
+  /**
+   * Songs on YouTube matching the words, each to add through its link. A guest's phone often
+   * repeats a search (going back, a second guest), so results are kept for a while.
+   */
+  async search(user: User, query: string): Promise<SearchResultView[]> {
+    const words = query.trim().replace(/\s+/g, ' ');
+    if (!words) throw new UserError('Type what to search for.');
+    const key = words.toLowerCase();
+    let results = this.searchCache.get(key);
+    if (!results || Date.now() - results.at > SEARCH_CACHE_MS) {
+      try {
+        results = { at: Date.now(), results: await this.searches.use(() => this.ytdlp.search(words, SEARCH_RESULTS)) };
+      } catch (err) {
+        if (!(err instanceof YtDlpError)) throw err;
+        this.log.warn({ err: err.message }, 'search failed');
+        throw new UserError('Searching isn’t working right now. Paste a link instead.');
+      }
+      this.searchCache.delete(key);
+      this.searchCache.set(key, results);
+      if (this.searchCache.size > SEARCH_CACHE_SIZE) this.searchCache.delete(this.searchCache.keys().next().value!);
+    }
+    const settings = this.store.getSettings();
+    return results.results.map((r) => {
+      const queued = this.store.findActiveBySourceRef(`Youtube:${r.id}`);
+      return {
+        link: r.url,
+        title: r.title,
+        // Auto-generated channels of an artist's music are called "Artist - Topic".
+        artist: r.channel?.replace(/ - Topic$/, '') ?? null,
+        artworkUrl: r.artworkUrl,
+        durationMs: r.durationMs,
+        problem: tooLong(r.durationMs, settings),
+        inQueue: !queued ? null : queued.status === 'playing' ? 'playing' : queued.userId === user.id ? 'yours' : 'waiting',
+      };
+    });
   }
 
   /** Adds a song that's done to the queue again, as the user's pick. */
@@ -502,4 +544,9 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   private changed(): void {
     this.emit('changed');
   }
+}
+
+/** Why a song of this length can't be added, if it can't. */
+function tooLong(durationMs: number | null, settings: Settings): string | null {
+  return durationMs !== null && durationMs > settings.maxDurationMin * 60_000 ? `Longer than ${settings.maxDurationMin} minutes` : null;
 }

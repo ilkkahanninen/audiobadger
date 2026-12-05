@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { playlistFromJson } from './ytdlp.ts';
+import { playlistFromJson, searchResultsFromJson } from './ytdlp.ts';
 
 // Shaped like `yt-dlp --flat-playlist -J` output.
 
@@ -79,5 +79,37 @@ describe('playlistFromJson', () => {
   it('notes when there are more songs than listed', () => {
     const entries = [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'A' }];
     expect(playlistFromJson({ title: 'Big', playlist_count: 500, entries }).truncated).toBe(true);
+  });
+});
+
+describe('searchResultsFromJson', () => {
+  it('reads videos, with square-friendly thumbnails, and leaves out live streams', () => {
+    const results = searchResultsFromJson({
+      _type: 'playlist',
+      entries: [
+        { id: '5NV6Rdv1a3I', title: 'Daft Punk - Get Lucky (Official Audio)', channel: 'Daft Punk', duration: 249, live_status: null },
+        { id: 'jfKfPfyJRdk', title: 'lofi hip hop radio', channel: 'Lofi Girl', duration: null, live_status: 'is_live' },
+        { id: 'XPFJOMBmn0E', title: 'Get Lucky // Rehearsal', uploader: 'Archives', duration: 340.5, live_status: 'was_live' },
+        { id: 'aaaaaaaaaaa', title: 'Premiere', channel: 'X', live_status: 'is_upcoming' },
+      ],
+    });
+    expect(results).toEqual([
+      {
+        id: '5NV6Rdv1a3I',
+        url: 'https://www.youtube.com/watch?v=5NV6Rdv1a3I',
+        title: 'Daft Punk - Get Lucky (Official Audio)',
+        channel: 'Daft Punk',
+        durationMs: 249_000,
+        artworkUrl: 'https://i.ytimg.com/vi/5NV6Rdv1a3I/mqdefault.jpg',
+      },
+      {
+        id: 'XPFJOMBmn0E',
+        url: 'https://www.youtube.com/watch?v=XPFJOMBmn0E',
+        title: 'Get Lucky // Rehearsal',
+        channel: 'Archives',
+        durationMs: 340_500,
+        artworkUrl: 'https://i.ytimg.com/vi/XPFJOMBmn0E/mqdefault.jpg',
+      },
+    ]);
   });
 });

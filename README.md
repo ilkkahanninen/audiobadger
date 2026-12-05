@@ -4,6 +4,8 @@ A party jukebox that runs on your laptop. Guests open a web page on their phones
 add songs and vote on what plays next. The music comes out of the laptop, or a Roon zone.
 
 - **Adding songs:** guests can add
+  - songs they search for: typing a song or artist instead of a link searches YouTube, and
+    tapping a result adds it. A song that's already waiting is marked, and tapping it votes for it.
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
     [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
   - direct links to audio files

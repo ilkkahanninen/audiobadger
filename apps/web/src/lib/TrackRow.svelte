@@ -24,6 +24,7 @@
     actions,
     onclick,
     label,
+    popup = true,
   }: {
     index?: number;
     title: string;
@@ -41,11 +42,13 @@
     /** Makes the whole row a button, e.g. to open a menu. Give it a `label`. */
     onclick?: () => void;
     label?: string;
+    /** The row's button opens a menu or dialog. */
+    popup?: boolean;
   } = $props();
 </script>
 
 <li class="row" class:playing class:pending class:compact>
-  {#if onclick}<button class="hit" aria-label={label} aria-haspopup="dialog" {onclick}></button>{/if}
+  {#if onclick}<button class="hit" aria-label={label} aria-haspopup={popup ? 'dialog' : undefined} {onclick}></button>{/if}
   {#if index !== undefined}
     <span class="index">{#if playing}<Equalizer {paused} />{:else}{index}{/if}</span>
   {/if}

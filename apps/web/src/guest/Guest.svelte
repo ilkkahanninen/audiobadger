@@ -91,6 +91,7 @@
     bind:open={adding}
     maxQueued={s.limits.maxQueuedPerUser}
     maxUploadMb={s.limits.maxUploadMb}
+    canSearch={s.canSearch}
     onAdded={(m) => notify(m)}
   />
 {/if}
