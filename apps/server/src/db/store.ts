@@ -82,7 +82,8 @@ export class NicknameTakenError extends Error {
 }
 
 /** Songs that are done: the party's history. */
-const FINISHED_SQL = `'played', 'skipped', 'failed', 'removed'`;
+export const FINISHED: readonly ItemStatus[] = ['played', 'skipped', 'failed', 'removed'];
+const FINISHED_SQL = FINISHED.map((s) => `'${s}'`).join(', ');
 
 export class Store {
   constructor(private readonly db: DB) {}
@@ -217,11 +218,13 @@ export class Store {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM queue_items WHERE status IN (${FINISHED_SQL})`).get() as { n: number }).n;
   }
 
-  /** Deletes the songs that are done, with their votes, and returns them. */
-  deleteFinishedItems(): QueueItem[] {
+  /** Deletes the songs that are done (only plays of `sourceRef` if given), with their votes, and returns them. */
+  deleteFinishedItems(sourceRef?: string): QueueItem[] {
+    const where = `status IN (${FINISHED_SQL})${sourceRef === undefined ? '' : ' AND source_ref = ?'}`;
+    const args = sourceRef === undefined ? [] : [sourceRef];
     return this.transaction(() => {
-      const items = this.db.prepare(`${ITEM_SELECT} WHERE status IN (${FINISHED_SQL})`).all() as QueueItem[];
-      this.db.prepare(`DELETE FROM queue_items WHERE status IN (${FINISHED_SQL})`).run();
+      const items = this.db.prepare(`${ITEM_SELECT} WHERE ${where}`).all(...args) as QueueItem[];
+      this.db.prepare(`DELETE FROM queue_items WHERE ${where}`).run(...args);
       return items;
     });
   }

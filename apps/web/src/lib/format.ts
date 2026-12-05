@@ -30,3 +30,9 @@ export function sourceLabel(sourceKind: string, url: string | null): string {
   }
   return SOURCE_NAMES[sourceKind] ?? sourceKind;
 }
+
+/** The toast after adding a song. */
+export function addedMessage(res: { title: string; duplicate: boolean; voted?: boolean }): string {
+  if (!res.duplicate) return `Added “${res.title}”.`;
+  return res.voted ? `“${res.title}” was already queued, so your vote went to it.` : `“${res.title}” is already queued.`;
+}

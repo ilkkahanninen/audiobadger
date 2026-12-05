@@ -22,6 +22,8 @@
     compact = false,
     meta,
     actions,
+    onclick,
+    label,
   }: {
     index?: number;
     title: string;
@@ -36,10 +38,14 @@
     compact?: boolean;
     meta?: Snippet;
     actions?: Snippet;
+    /** Makes the whole row a button, e.g. to open a menu. Give it a `label`. */
+    onclick?: () => void;
+    label?: string;
   } = $props();
 </script>
 
 <li class="row" class:playing class:pending class:compact>
+  {#if onclick}<button class="hit" aria-label={label} aria-haspopup="dialog" {onclick}></button>{/if}
   {#if index !== undefined}
     <span class="index">{#if playing}<Equalizer {paused} />{:else}{index}{/if}</span>
   {/if}
@@ -56,6 +62,7 @@
 
 <style>
   .row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 0.875rem;
@@ -67,6 +74,16 @@
   .row:hover,
   .row:focus-within {
     background: var(--hover);
+  }
+  /* The whole row's button, over its content. */
+  .hit {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .hit:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .row.compact {
     min-height: 2.75rem;

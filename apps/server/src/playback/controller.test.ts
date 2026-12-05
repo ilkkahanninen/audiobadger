@@ -48,7 +48,8 @@ function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players) {
   const store = new Store(openDb(':memory:'));
   const ytdlp = { search: async () => [], version: async () => '1' } as unknown as YtDlp;
   const sources = new SourceMonitor(ytdlp, []);
-  const config = { mediaDir: '/nonexistent', uploadsDir: '/nonexistent', port: 0 } as AppConfig;
+  const dataDir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
+  const config = { mediaDir: dataDir, uploadsDir: dataDir, port: 0 } as AppConfig;
   const queue = new QueueService(store, config, ytdlp, sources, silent);
   const file = new FakeAdapter('file');
   const tidal = new FakeAdapter('tidal');
@@ -446,6 +447,87 @@ describe('erasing the history', () => {
     await settle();
     expect(file.played).toEqual([p1.id]);
     expect(playback.state).toBe('idle');
+  });
+});
+
+describe('songs in the history', () => {
+  /** A file in a fresh temporary folder. */
+  const tempFile = (name: string) => {
+    const path = join(mkdtempSync(join(tmpdir(), 'audiobadger-history-')), name);
+    writeFileSync(path, 'audio');
+    return path;
+  };
+
+  it('adds a linked song again through its link, as the adding guest’s pick', async () => {
+    const { queue, played, user } = setup();
+    const p1 = played('alice', 'p1', 1000, { sourceKind: 'spotify', url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' });
+    const addLink = vi.spyOn(queue, 'addLink').mockResolvedValue({ item: p1, duplicate: false, voted: false });
+    await queue.addAgain(user('bob'), p1.id);
+    expect(addLink).toHaveBeenCalledWith(user('bob'), p1.url);
+  });
+
+  it('adds an upload again from a copy of its file, as the same song', async () => {
+    const { store, queue, played, user } = setup();
+    const p1 = played('alice', 'p1', 1000, { sourceKind: 'upload', sourceRef: 'upload:p1.mp3', url: null, filePath: tempFile('p1.mp3') });
+    const { item, duplicate } = await queue.addAgain(user('bob'), p1.id);
+    expect(duplicate).toBe(false);
+    expect(item).toMatchObject({ userId: user('bob').id, sourceRef: p1.sourceRef, title: 'p1', status: 'queued' });
+    expect(item.filePath).not.toBe(p1.filePath);
+    expect(existsSync(item.filePath!)).toBe(true);
+    expect(store.getItem(p1.id)?.status).toBe('played');
+
+    // Once more by someone else: it's already waiting, so that's a vote for it.
+    const again = await queue.addAgain(user('carol'), p1.id);
+    expect(again).toMatchObject({ duplicate: true, voted: true });
+    expect(store.voters('votes', [item.id]).get(item.id)?.has(user('carol').id)).toBe(true);
+  });
+
+  it('says so when an upload’s file is gone', async () => {
+    const { queue, played, user } = setup();
+    const p1 = played('alice', 'p1', 1000, { sourceKind: 'upload', url: null, filePath: null });
+    await expect(queue.addAgain(user('bob'), p1.id)).rejects.toThrow(/file has been deleted/);
+  });
+
+  it('shows which songs can be added again', () => {
+    const { party, played } = setup();
+    played('alice', 'link', 1000, { url: 'https://example.com/a.mp3', filePath: null });
+    played('alice', 'kept', 2000, { url: null, filePath: '/tmp/kept.mp3' });
+    played('alice', 'gone', 3000, { url: null, filePath: null });
+    const recent = party.forUser(party.buildBase(), null).recent;
+    expect(Object.fromEntries(recent.map((i) => [i.title, i.addable]))).toEqual({ link: true, kept: true, gone: false });
+  });
+
+  it('lets co-hosts remove a song: every play of it and its files', async () => {
+    const { store, party, played, user } = setup();
+    const first = played('alice', 'p1', 1000, { sourceRef: 'song-1', filePath: tempFile('a.mp3') });
+    const second = played('bob', 'p1', 2000, { sourceRef: 'song-1', filePath: tempFile('b.mp3') });
+    const other = played('bob', 'p2', 3000, { sourceRef: 'song-2' });
+
+    await expect(party.removeFromHistory(user('carol'), first.id)).rejects.toThrow(/Only co-hosts/);
+    expect(store.getItem(first.id)).toBeDefined();
+
+    store.setRole(user('carol').id, 'cohost');
+    await party.removeFromHistory(store.getUser(user('carol').id)!, first.id);
+    expect(store.getItem(first.id)).toBeUndefined();
+    expect(store.getItem(second.id)).toBeUndefined();
+    expect(existsSync(first.filePath!)).toBe(false);
+    expect(existsSync(second.filePath!)).toBe(false);
+    expect(store.getItem(other.id)?.status).toBe('played');
+  });
+
+  it('stops that song if it’s playing as a song from earlier, and another follows', async () => {
+    const { store, playback, party, file, played, user } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    const p2 = played('bob', 'p2', 2000);
+    store.updateSettings({ fillWithPastSongs: true });
+    store.setRole(user('carol').id, 'cohost');
+    playback.init();
+    await playback.resume();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+
+    await party.removeFromHistory(store.getUser(user('carol').id)!, p1.id);
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, p2.id]));
+    expect(playback.filler).toBe(true);
   });
 });
 

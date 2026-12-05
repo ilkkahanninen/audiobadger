@@ -29,6 +29,8 @@ export interface QueueItemView {
   votedByMe: boolean;
   mine: boolean;
   addedAt: number;
+  /** Songs that are done: whether it can be added again (links can; uploads while their file is kept). */
+  addable?: boolean;
 }
 
 export interface NowPlayingView extends QueueItemView {

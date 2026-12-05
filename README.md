@@ -8,6 +8,8 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
     [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
   - direct links to audio files
   - audio files uploaded from the phone
+  - a song from "Played earlier" again: tapping it also lets guests copy its link. An uploaded
+    song can be added again while its file is kept.
 - **Next song:** the song with the most upvotes plays next.
   - On a tie, the song whose adder had a song play longest ago goes first. When nobody votes,
     this rotates fairly between guests.
@@ -190,7 +192,7 @@ Core logic with tests:
 - **Erase history** in Settings forgets the songs that played, were skipped or failed, as if the
   party just started, and deletes their files. Songs playing or waiting stay.
 - Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
-  or make guests co-hosts, who can skip and remove any song.
+  or make guests co-hosts, who can skip and remove any song, and remove songs from the history.
 
 ## License
 

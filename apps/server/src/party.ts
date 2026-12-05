@@ -15,7 +15,7 @@ import type {
   UserView,
 } from '@badger/shared';
 import { lanAddresses } from './config.ts';
-import type { QueueItem, Store, User } from './db/store.ts';
+import { FINISHED, type QueueItem, type Store, type User } from './db/store.ts';
 import type { PlaybackController } from './playback/controller.ts';
 import type { QueueService } from './queue/queue-service.ts';
 import { UserError } from './queue/queue-service.ts';
@@ -153,6 +153,15 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return this.store.getSettings();
   }
 
+  /** Co-hosts: forgets a song that's done (every play of it) and deletes its files. */
+  async removeFromHistory(user: User, itemId: number): Promise<void> {
+    if (user.role !== 'cohost') throw new UserError('Only co-hosts can remove songs from the history.', 403);
+    const item = this.store.getItem(itemId);
+    if (!item || !FINISHED.includes(item.status)) throw new UserError('That song isn’t in the history anymore.', 404);
+    await this.playback.forgetHistory(() => this.queue.eraseHistory(item.sourceRef), item.sourceRef);
+    this.emit('changed');
+  }
+
   /** Forgets the songs that are done and deletes their files, as if the party just started. */
   async eraseHistory(): Promise<number> {
     const erased = await this.playback.forgetHistory(() => this.queue.eraseHistory());
@@ -218,7 +227,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       myFailed: user
         ? this.store.failedItemsForUser(user.id, Date.now() - RECENT_FAILED_MS).map((i) => view(i, new Set()))
         : [],
-      recent: base.recent.map((i) => view(i, new Set())),
+      recent: base.recent.map((i) => ({ ...view(i, new Set()), addable: i.url !== null || i.filePath !== null })),
       limits: { maxQueuedPerUser: s.maxQueuedPerUser, maxUploadMb: s.maxUploadMb, maxDurationMin: s.maxDurationMin },
       serverTime: Date.now(),
     };

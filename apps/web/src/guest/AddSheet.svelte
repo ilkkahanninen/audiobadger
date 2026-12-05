@@ -1,15 +1,8 @@
 <script lang="ts">
   import { guessProvider } from '@badger/shared';
-  import { api, uploadFile } from '../lib/api';
-  import { SOURCE_NAMES } from '../lib/format';
+  import { api, uploadFile, type AddResponse } from '../lib/api';
+  import { addedMessage, SOURCE_NAMES } from '../lib/format';
   import Icon from '../lib/Icon.svelte';
-
-  interface AddResponse {
-    itemId: number;
-    duplicate: boolean;
-    voted?: boolean;
-    title: string;
-  }
 
   let {
     open = $bindable(false),
@@ -39,8 +32,7 @@
   function done(res: AddResponse) {
     link = '';
     open = false;
-    if (!res.duplicate) onAdded(`Added “${res.title}”.`);
-    else onAdded(res.voted ? `“${res.title}” was already queued, so your vote went to it.` : `“${res.title}” is already queued.`);
+    onAdded(addedMessage(res));
   }
 
   async function addLink(e: SubmitEvent) {

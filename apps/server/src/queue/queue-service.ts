@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { rm } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { copyFile, rm } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { parseLink, type Settings } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
-import type { NewQueueItem, QueueItem, Store, User } from '../db/store.ts';
+import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
@@ -95,6 +97,43 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       case 'ytdlp':
         return this.addYtDlp(user, parsed.url, settings);
     }
+  }
+
+  /** Adds a song that's done to the queue again, as the user's pick. */
+  async addAgain(user: User, itemId: number): Promise<AddResult> {
+    const item = this.store.getItem(itemId);
+    if (!item || !FINISHED.includes(item.status)) throw new UserError('That song isn’t in the history anymore.', 404);
+    if (item.url) return this.addLink(user, item.url);
+
+    // An upload: a copy of its file, while that's kept. The same sourceRef makes it the same song.
+    const settings = this.store.getSettings();
+    this.assertQuota(user, settings);
+    const dup = this.handleDuplicate(user, item.sourceRef);
+    if (dup) return dup;
+    if (!item.filePath || !existsSync(item.filePath)) {
+      throw new UserError('That song was uploaded, and its file has been deleted since, so it can’t be added again.');
+    }
+    this.assertDuration(item.durationMs, settings);
+    const path = join(this.config.uploadsDir, `${randomUUID()}${extname(item.filePath)}`);
+    await copyFile(item.filePath, path, constants.COPYFILE_FICLONE);
+    const meta = await readFileMetadata(path, this.config.mediaDir).catch(() => null);
+    const copy = this.store.insertItem({
+      userId: user.id,
+      sourceKind: 'upload',
+      sourceRef: item.sourceRef,
+      url: null,
+      playKind: 'file',
+      playRef: null,
+      filePath: path,
+      title: item.title,
+      artist: item.artist,
+      artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : null,
+      durationMs: item.durationMs,
+      status: 'queued',
+      addedAt: Date.now(),
+    });
+    this.changed();
+    return { item: copy, duplicate: false, voted: false };
   }
 
   /** Adds an uploaded file that has already been written to disk. */
@@ -392,11 +431,12 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Forgets the songs that are done (played, skipped, failed or removed) and deletes their files.
-   * Songs playing, waiting or downloading stay. Returns how many were forgotten.
+   * Forgets the songs that are done (played, skipped, failed or removed), or only the plays of one
+   * song (its sourceRef), and deletes their files. Songs playing, waiting or downloading stay.
+   * Returns how many were forgotten.
    */
-  async eraseHistory(): Promise<number> {
-    const items = this.store.deleteFinishedItems();
+  async eraseHistory(song?: string): Promise<number> {
+    const items = this.store.deleteFinishedItems(song);
     for (const item of items) await this.deleteFiles(item);
     this.changed();
     return items.length;

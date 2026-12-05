@@ -5,21 +5,30 @@
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import TrackRow from '../lib/TrackRow.svelte';
+  import SongMenu from './SongMenu.svelte';
 
   let {
     queue,
     myFailed,
     recent,
     filling = false,
+    cohost = false,
     onError,
+    onNotify,
   }: {
     queue: QueueItemView[];
     myFailed: QueueItemView[];
     recent: QueueItemView[];
     /** A song from earlier is playing because the queue is empty. */
     filling?: boolean;
+    /** Co-hosts can also remove songs from the history. */
+    cohost?: boolean;
     onError: (msg: string) => void;
+    onNotify: (msg: string) => void;
   } = $props();
+
+  /** The song from "Played earlier" whose menu is open. */
+  let menuSong = $state<QueueItemView | null>(null);
 
   // Optimistic vote state so taps feel instant; cleared when the server state arrives.
   let pendingVotes = $state<Record<number, boolean>>({});
@@ -159,11 +168,19 @@
           artist={item.artist}
           artworkUrl={item.artworkUrl}
           note="{item.mine ? 'Your pick' : `${item.addedBy.nickname}’s pick`}{item.status === 'skipped' ? ' · skipped' : ''}"
-        />
+          label="{item.title}: add again, copy the link and more"
+          onclick={() => (menuSong = item)}
+        >
+          {#snippet actions()}
+            <span class="more" aria-hidden="true"><Icon name="more" size={20} /></span>
+          {/snippet}
+        </TrackRow>
       {/each}
     </ol>
   </details>
 {/if}
+
+<SongMenu bind:item={menuSong} {cohost} onDone={onNotify} />
 
 <style>
   .queue,
@@ -245,5 +262,16 @@
   }
   .recent :global(.row) {
     opacity: 0.75;
+  }
+  .recent :global(.row:hover),
+  .recent :global(.row:focus-within) {
+    opacity: 1;
+  }
+  .more {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    color: var(--text-3);
   }
 </style>

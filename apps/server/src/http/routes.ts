@@ -142,6 +142,21 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { ok: true };
   });
 
+  // Songs that are done ("Played earlier").
+  app.post('/api/history/:id/add', async (req) => {
+    const user = requireUser(req, party);
+    const { id } = idParam.parse(req.params);
+    const { item, duplicate, voted } = await party.queue.addAgain(user, id);
+    return { itemId: item.id, duplicate, voted, title: item.title };
+  });
+
+  app.delete('/api/history/:id', async (req) => {
+    const user = requireUser(req, party);
+    const { id } = idParam.parse(req.params);
+    await party.removeFromHistory(user, id);
+    return { ok: true };
+  });
+
   app.post('/api/skip', async (req) => {
     const user = requireUser(req, party);
     const { vote } = voteSchema.parse(req.body);

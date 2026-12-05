@@ -66,7 +66,9 @@
       myFailed={s.myFailed}
       recent={s.recent}
       filling={!!s.nowPlaying?.filler}
+      cohost={s.me?.role === 'cohost'}
       onError={(m) => notify(m, true)}
+      onNotify={(m) => notify(m)}
     />
   </main>
 

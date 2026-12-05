@@ -151,16 +151,16 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Runs `erase`, which forgets the songs that are done, between songs. A song from earlier that's
-   * playing stops, since it's part of what's forgotten.
+   * Runs `erase`, which forgets the songs that are done (or only `song`, a sourceRef), between
+   * songs. A song from earlier that's playing stops if it's one of them; another may follow.
    */
-  forgetHistory<T>(erase: () => Promise<T>): Promise<T> {
+  forgetHistory<T>(erase: () => Promise<T>, song?: string): Promise<T> {
     return this.run(async () => {
-      if (this.filler) {
-        this.log.info({ itemId: this.current?.id }, 'the history is erased, so the song from earlier stops');
+      if (this.filler && (song === undefined || this.current?.sourceRef === song)) {
+        this.log.info({ itemId: this.current?.id }, 'the song from earlier was erased from the history, so it stops');
         await this.goIdle();
       }
-      this.fillers?.reset();
+      if (song === undefined) this.fillers?.reset();
       return erase();
     });
   }

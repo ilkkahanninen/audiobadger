@@ -1,3 +1,13 @@
+/** What adding a song answers. */
+export interface AddResponse {
+  itemId: number;
+  /** The song was already waiting. */
+  duplicate: boolean;
+  /** …and the request counted as a vote for it. */
+  voted?: boolean;
+  title: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
