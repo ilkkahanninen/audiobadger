@@ -17,12 +17,15 @@ export interface AdapterEvents {
   notice: [{ itemId: number; message: string | null }];
 }
 
+/** A song's own player (its `PlayKind`), or Roon, which can play every kind. */
+export type PlayerKind = PlayKind | 'roon';
+
 /**
  * A playback backend. Only one item plays at a time per adapter; `play` replaces
  * whatever was playing. The controller ignores events for items it isn't playing.
  */
 export interface PlayerAdapter extends EventEmitter<AdapterEvents> {
-  readonly kind: PlayKind;
+  readonly kind: PlayerKind;
   health(): Promise<SourceHealth>;
   /** Resolves once playback has actually started; rejects if it can't start. */
   play(item: QueueItem): Promise<void>;
@@ -34,3 +37,14 @@ export interface PlayerAdapter extends EventEmitter<AdapterEvents> {
 }
 
 export class AdapterUnavailableError extends Error {}
+
+/** The players, and which one plays a song right now (e.g. Roon while it's on). */
+export interface Players {
+  readonly all: readonly PlayerAdapter[];
+  for(item: QueueItem): PlayerAdapter | undefined;
+}
+
+/** Each song plays with the player of its own kind. */
+export function playersByKind(adapters: ReadonlyMap<PlayKind, PlayerAdapter>): Players {
+  return { all: [...new Set(adapters.values())], for: (item) => adapters.get(item.playKind) };
+}

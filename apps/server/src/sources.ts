@@ -8,6 +8,7 @@ export class SourceMonitor extends EventEmitter<{ changed: [] }> {
   private latest: SourceHealth[] = [];
   private timer: NodeJS.Timeout | null = null;
   private refreshing: Promise<SourceHealth[]> | null = null;
+  private queued: Promise<SourceHealth[]> | null = null;
 
   constructor(
     private readonly ytdlp: YtDlp,
@@ -34,7 +35,16 @@ export class SourceMonitor extends EventEmitter<{ changed: [] }> {
   }
 
   refresh(): Promise<SourceHealth[]> {
-    this.refreshing ??= (async () => {
+    // Asked for during another check (e.g. right after a settings change): check again after it,
+    // so the result reflects the change.
+    if (this.refreshing) {
+      this.queued ??= this.refreshing.then(() => {
+        this.queued = null;
+        return this.refresh();
+      });
+      return this.queued;
+    }
+    this.refreshing = (async () => {
       const [ytVersion, ...adapterHealth] = await Promise.all([
         this.ytdlp.version(),
         ...this.adapters.map((a) => a.health()),

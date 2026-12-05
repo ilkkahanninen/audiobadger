@@ -1,9 +1,8 @@
 import { EventEmitter } from 'node:events';
-import type { PlayKind } from '@badger/shared';
 import type { QueueItem, Store } from '../db/store.ts';
 import type { QueueService } from '../queue/queue-service.ts';
 import { selectNext } from '../queue/selector.ts';
-import type { PlayerAdapter, ProgressEvent } from './adapters/types.ts';
+import type { PlayerAdapter, PlayerKind, Players, ProgressEvent } from './adapters/types.ts';
 import type { FillerPicker } from './filler.ts';
 
 export type PlaybackState = 'idle' | 'starting' | 'playing' | 'paused';
@@ -14,7 +13,7 @@ interface Logger {
   error(obj: unknown, msg?: string): void;
 }
 
-const PLAYER_NAMES: Record<PlayKind, string> = { file: 'player', tidal: 'TIDAL app', spotify: 'Spotify app' };
+const PLAYER_NAMES: Record<PlayerKind, string> = { file: 'the player', tidal: 'the TIDAL app', spotify: 'the Spotify app', roon: 'Roon' };
 const STALL_TIMEOUT_MS = 20_000;
 const MAX_START_ATTEMPTS = 10;
 
@@ -47,7 +46,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
 
   constructor(
     private readonly store: Store,
-    private readonly adapters: Map<PlayKind, PlayerAdapter>,
+    private readonly players: Players,
     private readonly queue: QueueService,
     private readonly log: Logger,
     private readonly fillers: FillerPicker | null = null,
@@ -61,7 +60,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     for (const item of this.store.listItems(['playing'])) {
       this.store.updateItem(item.id, { status: 'played', endedAt: Date.now() });
     }
-    for (const adapter of new Set(this.adapters.values())) {
+    for (const adapter of this.players.all) {
       adapter.on('progress', (e) => this.onProgress(adapter, e));
       adapter.on('ended', ({ itemId }) => {
         if (this.isCurrent(adapter, itemId)) this.enqueue(() => this.finishAndAdvance('played'));
@@ -85,7 +84,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   async dispose(): Promise<void> {
     if (this.watchdog) clearInterval(this.watchdog);
     await this.chain;
-    for (const adapter of new Set(this.adapters.values())) await adapter.dispose().catch(() => {});
+    for (const adapter of this.players.all) await adapter.dispose().catch(() => {});
   }
 
   /** Start playing if idle and something is queued; a song from earlier gives way to a queued one. */
@@ -206,13 +205,13 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         candidates.map((c) => ({ ...c, votes: votes.get(c.id)?.size ?? 0 })),
         this.store.lastPlayedAtByUser(),
       )!;
-      const adapter = this.adapters.get(next.playKind);
+      const adapter = this.players.for(next);
       if (!adapter) {
         this.queue.handlePlayFailure(next, new Error(`No player for ${next.playKind}`));
         continue;
       }
       const item = this.store.updateItem(next.id, { status: 'playing', startedAt: Date.now() });
-      const result = await this.start(item, adapter, false);
+      const result = await this.startOrFallBack(item, adapter, false);
       if (result === true) return;
       this.queue.handlePlayFailure(item, result);
     }
@@ -225,7 +224,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       for (let attempt = 0; attempt < MAX_START_ATTEMPTS; attempt++) {
         const item = this.fillers.pick();
         if (!item) break;
-        const adapter = this.adapters.get(item.playKind);
+        const adapter = this.players.for(item);
         if (!adapter) {
           this.fillers.failed(item);
           continue;
@@ -233,12 +232,25 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.fillers.started(item);
         // Skip votes from its first play don't count now.
         this.store.clearVotes('skip_votes', item.id);
-        const result = await this.start(item, adapter, true);
+        const result = await this.startOrFallBack(item, adapter, true);
         if (result === true) return;
         this.fillers.failed(item);
       }
     }
     await this.goIdle();
+  }
+
+  /**
+   * Starts an item. If that fails and the song now has another player (e.g. Roon went away, or
+   * a file couldn't be added to Roon's library), tries that one.
+   */
+  private async startOrFallBack(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error> {
+    const result = await this.start(item, adapter, filler);
+    if (result === true) return true;
+    const other = this.players.for(item);
+    if (!other || other === adapter) return result;
+    this.log.info({ itemId: item.id, via: other.kind }, 'trying another player');
+    return this.start(item, other, filler);
   }
 
   /** Starts an item: true once it plays, or why it couldn't start. */
@@ -255,7 +267,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.emit('changed');
 
     try {
-      this.log.info({ itemId: item.id, title: item.title, via: item.playKind, filler }, 'starting');
+      this.log.info({ itemId: item.id, title: item.title, via: adapter.kind, filler }, 'starting');
       await adapter.play(item);
       if (this.current?.id === item.id) {
         this.state = 'playing';
@@ -319,7 +331,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       changed = true;
     } else if (!e.playing && this.state === 'playing') {
       this.state = 'paused';
-      this.alert = `Paused outside Badger Audio (in the ${PLAYER_NAMES[adapter.kind]}).`;
+      this.alert = `Paused outside Badger Audio (in ${PLAYER_NAMES[adapter.kind]}).`;
       changed = true;
     }
     this.sample(e.positionMs);

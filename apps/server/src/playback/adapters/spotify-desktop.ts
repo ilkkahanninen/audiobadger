@@ -42,14 +42,15 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
   private commandSeq = 0;
   private settling = 0;
 
-  constructor(private readonly settings: () => { spotifyEnabled: boolean }) {
+  constructor(private readonly settings: () => { spotifyEnabled: boolean; roonEnabled?: boolean }) {
     super();
   }
 
   async health(): Promise<SourceHealth> {
     const base = { id: 'spotify' as const, label: LABEL, incognito: 'unknown' as const };
     if (!this.settings().spotifyEnabled) {
-      return { ...base, ok: false, disabled: true, detail: 'Turned off in settings. Spotify links play via a YouTube match.' };
+      const via = this.settings().roonEnabled ? 'through Roon' : 'via a YouTube match';
+      return { ...base, ok: false, disabled: true, detail: `Turned off in settings. Spotify links play ${via}.` };
     }
     if (!(await exists(APP_PATH))) return { ...base, ok: false, detail: 'Spotify app is not installed' };
     const version = await this.appVersion();

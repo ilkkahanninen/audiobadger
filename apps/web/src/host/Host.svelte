@@ -36,6 +36,12 @@
   const browserTabUrl = $derived(`/display?join=${encodeURIComponent(guestUrl)}`);
   const playing = $derived(s?.playback.state === 'playing' || s?.playback.state === 'starting');
   const volume = $derived(volumeDraft ?? s?.volume ?? null);
+  // While songs play through Roon, the slider sets the zone's volume.
+  const volumeLabel = $derived.by(() => {
+    if (!s?.settings.roonEnabled || !s.sources.find((x) => x.id === 'roon')?.ok) return 'Volume of this Mac';
+    const zone = s.roon.zones.find((z) => z.id === s.settings.roonZoneId);
+    return zone ? `Volume of ${zone.name} in Roon` : 'Volume';
+  });
   const queueMs = $derived(s ? s.party.queue.reduce((sum, q) => sum + (q.durationMs ?? 0), 0) : 0);
   const online = $derived(s ? s.users.filter((u) => u.online).length : 0);
   const problems = $derived(s ? s.sources.filter((x) => !x.ok && !x.disabled).length : 0);
@@ -290,7 +296,7 @@
           <div class="section"><Sources sources={s.sources} onError={(m) => (error = m)} /></div>
         {:else}
           <div class="page-head"><h2>Settings</h2></div>
-          <div class="section"><SettingsForm settings={s.settings} guestPort={s.guestPort} onError={(m) => (error = m)} /></div>
+          <div class="section"><SettingsForm settings={s.settings} guestPort={s.guestPort} roon={s.roon} onError={(m) => (error = m)} /></div>
         {/if}
       </div>
     </main>
@@ -338,9 +344,9 @@
           <span class="skips">{np.skipVotes}/{np.skipNeeded} skip votes</span>
         {/if}
         {#if volume !== null}
-          <label class="volume">
+          <label class="volume" title={volumeLabel}>
             <Icon name="volume" size={20} />
-            <span class="visually-hidden">Volume</span>
+            <span class="visually-hidden">{volumeLabel}</span>
             <input
               type="range"
               min="0"

@@ -111,7 +111,7 @@ export interface DisplayStatus {
 export type IncognitoState = 'on' | 'off' | 'unsupported' | 'unknown';
 
 export interface SourceHealth {
-  id: 'file' | 'ytdlp' | 'tidal' | 'spotify';
+  id: 'file' | 'ytdlp' | 'tidal' | 'spotify' | 'roon';
   label: string;
   ok: boolean;
   detail: string;
@@ -140,6 +140,15 @@ export interface GuestPortStatus {
   override: boolean;
 }
 
+/** Roon, for the zone picker in Settings. */
+export interface RoonView {
+  /** Badger Audio is paired with a Roon Core (enabled in Roon's Settings → Extensions). */
+  connected: boolean;
+  /** The Core's name, e.g. "Kotipannu". */
+  core: string | null;
+  zones: { id: string; name: string }[];
+}
+
 export interface HostStateView {
   guestUrl: string;
   guestUrls: string[];
@@ -150,8 +159,10 @@ export interface HostStateView {
   sources: SourceHealth[];
   settings: Settings;
   playback: { state: 'idle' | 'starting' | 'playing' | 'paused'; alert: string | null };
+  /** The Mac's volume, or the Roon zone's while songs play through Roon. */
   volume: number | null;
   display: DisplayStatus;
+  roon: RoonView;
 }
 
 // ---- Settings ----
@@ -173,6 +184,11 @@ export const settingsSchema = z.object({
   spotifyEnabled: z.boolean(),
   tidalEnabled: z.boolean(),
   tidalDebugPort: z.number().int().min(1024).max(65535),
+  /** Play songs in a Roon zone instead of on this Mac. */
+  roonEnabled: z.boolean(),
+  roonZoneId: z.string().max(200),
+  /** Roon's watched folder as mounted on this Mac; uploads and downloads are copied there. Empty: they play on this Mac. */
+  roonFolder: z.string().max(1000).refine((v) => v === '' || v.startsWith('/'), 'Roon’s folder must be a full path, like /Volumes/Music.'),
   /** Shown with a QR code next to the join code. An empty name hides it. */
   wifiName: z.string().max(32),
   wifiPassword: z.string().max(63),
@@ -195,6 +211,9 @@ export const DEFAULT_SETTINGS: Settings = {
   spotifyEnabled: true,
   tidalEnabled: true,
   tidalDebugPort: 9223,
+  roonEnabled: false,
+  roonZoneId: '',
+  roonFolder: '',
   wifiName: '',
   wifiPassword: '',
   wifiSecurity: 'WPA',

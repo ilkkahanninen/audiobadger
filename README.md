@@ -1,7 +1,7 @@
 # Badger Audio
 
 A party jukebox that runs on your laptop. Guests open a web page on their phones,
-add songs and vote on what plays next. The music comes out of the laptop.
+add songs and vote on what plays next. The music comes out of the laptop, or a Roon zone.
 
 - **Adding songs:** guests can add
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
@@ -16,6 +16,8 @@ add songs and vote on what plays next. The music comes out of the laptop.
   (by default half of the active guests, at least 2). Guests can skip their own song right away.
 - **Quiet moments:** optionally, when the queue is empty, songs that already played come back in
   random order. A song a guest adds takes over right away.
+- **Roon:** optionally, the music plays in a zone of the host's Roon system instead of on the
+  laptop. See [Roon](#roon).
 - **The laptop** is only for setup. It shows a QR code for guests and has playback controls,
   guest management and settings.
 - **The party screen** shows the QR code, what's playing and what's next, full screen with no
@@ -31,6 +33,7 @@ add songs and vote on what plays next. The music comes out of the laptop.
 - Homebrew packages: `brew install mpv ffmpeg yt-dlp`
 - Optional: the Spotify desktop app, logged in (a free account works, with ads)
 - Optional: the TIDAL desktop app, logged in to an account with a subscription
+- Optional: a Roon Core on the same network
 
 ## Running
 
@@ -89,6 +92,7 @@ screen. It shows only what guests can already see, plus the Wi-Fi details if you
 | Direct file links, uploads | Downloaded/stored, then played with mpv | Yes |
 | TIDAL | The host's **TIDAL desktop app**, remote-controlled | No: TIDAL has no private mode |
 | Spotify | The host's **Spotify desktop app**, remote-controlled | Only in a Spotify Private session |
+| Any, while Roon is on | **Roon**, in the chosen zone (see below) | No: plays appear in Roon's history and the linked TIDAL or Qobuz account's |
 
 ### Spotify
 
@@ -118,6 +122,36 @@ Badger Audio drives TIDAL through its UI, so a TIDAL app update can break it. Ev
 depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
 TIDAL can't play a track, it's played from YouTube instead (this can be turned off in Settings).
 
+### Roon
+
+1. In Settings, turn on **Play through Roon** and save. Badger Audio looks for the Roon Core on the
+   network.
+2. In Roon, open Settings → Extensions and press **Enable** next to Badger Audio. This is needed
+   once; the pairing is kept in the data directory (`roon.json`).
+3. Back in Settings, pick the zone to play in.
+4. Optionally, set **Roon's folder on this Mac**: a folder Roon watches, shared from the Roon Core's
+   computer and mounted on the Mac (like `/Volumes/Music`).
+
+While Roon is on, every song plays in the zone:
+
+- **Spotify and TIDAL links** play the same recording from Roon: its library, or a service linked to
+  Roon, like TIDAL or Qobuz. The match is by title and artist, checked when the song is added. If
+  Roon doesn't have it, the song is played from YouTube instead (if that's on in Settings).
+- **Uploads and YouTube songs** are copied into a "Badger Audio" folder in Roon's folder as soon as
+  they're queued, with clean tags, on one album called "Badger Audio". Roon adds them to its library
+  within seconds. They stay there, and a song added again at a later party is reused. Without
+  Roon's folder, these songs play on the laptop.
+- Badger Audio uses "Play Now", which replaces the zone's queue, and turns off Roon Radio and repeat
+  for the zone while it plays. They're turned back on when Roon is turned off, another zone is
+  picked, or Badger Audio quits.
+- The host page's volume slider controls the zone's volume.
+- If Roon or the zone goes away, songs play the usual way on the laptop.
+
+A device waking from standby can take 20 seconds to start the first song; the host page says so
+meanwhile. Badger Audio uses Roon's official extension API
+([node-roon-api](https://github.com/RoonLabs/node-roon-api)). It finds songs through Roon's search
+menus by their English names (Library, Search, Tracks); it has only been tried with Roon in English.
+
 ### Why guests can't connect their own accounts
 
 The original plan let guests connect their own Spotify and TIDAL accounts from their phones. That
@@ -133,7 +167,7 @@ Instead, the host's own logged-in desktop apps play the music. See `docs/spikes.
 
 ```
 packages/shared   Types and the link parser used by both server and UI
-apps/server       Fastify server: queue, voting, playback adapters (mpv, Spotify, TIDAL), yt-dlp
+apps/server       Fastify server: queue, voting, playback adapters (mpv, Spotify, TIDAL, Roon), yt-dlp
 apps/web          Svelte UI: guest view (/), host view (/host), party screen (/display)
 docs/spikes.md    Findings from the playback experiments
 ```
@@ -143,12 +177,14 @@ Core logic with tests:
 - `queue/skip.ts`: skip threshold
 - `playback/end-detector.ts`: track-end detection for remote-controlled apps
 - `playback/controller.ts`: playback state machine
+- `roon/match.ts`: finding the same recording in Roon's search results
 
 ## Notes
 
 - This is meant for private parties. The streaming services only allow personal, non-commercial use.
   Downloading from YouTube is against YouTube's terms, and automating the TIDAL app goes against
   TIDAL's guidelines. Only the host's own accounts are involved.
-- Downloaded and uploaded files are deleted an hour after they've played.
+- Downloaded and uploaded files are deleted an hour after they've played. Copies added to Roon's
+  library stay there.
 - Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
   or make guests co-hosts, who can skip and remove any song.

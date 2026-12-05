@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type {
   DisplayStateView,
   DisplayStatus,
+  RoonView,
   GuestPortStatus,
   HostStateView,
   HostUserView,
@@ -235,7 +236,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     };
   }
 
-  hostState(base: BaseState, volume: number | null, display: DisplayStatus): HostStateView {
+  hostState(base: BaseState, volume: number | null, display: DisplayStatus, roon: RoonView): HostStateView {
     const counts = new Map<number, number>();
     for (const { item } of base.queue) counts.set(item.userId, (counts.get(item.userId) ?? 0) + 1);
     const users: HostUserView[] = [...base.users.values()].map((u) => ({
@@ -259,6 +260,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       playback: { state: this.playback.state, alert: this.playback.alert },
       volume,
       display,
+      roon,
     };
   }
 }

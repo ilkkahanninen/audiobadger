@@ -1,12 +1,13 @@
 <script lang="ts">
-  import type { GuestPortStatus, Settings } from '@badger/shared';
+  import type { GuestPortStatus, RoonView, Settings } from '@badger/shared';
   import { api } from '../lib/api';
 
   let {
     settings,
     guestPort,
+    roon,
     onError,
-  }: { settings: Settings; guestPort: GuestPortStatus; onError: (msg: string) => void } = $props();
+  }: { settings: Settings; guestPort: GuestPortStatus; roon: RoonView; onError: (msg: string) => void } = $props();
 
   // Edit a copy. Server updates replace it only while the host isn't editing.
   let draft = $state<Settings>({} as Settings);
@@ -175,6 +176,55 @@
       <span>TIDAL remote control port</span>
       <input type="number" min="1024" max="65535" bind:value={draft.tidalDebugPort} />
     </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Roon</legend>
+    <p class="help">
+      Play the music in a Roon zone instead of on this Mac. Spotify and TIDAL links play the same song from Roon’s
+      library or a service linked to Roon, like TIDAL. The Spotify and TIDAL apps aren’t used meanwhile.
+    </p>
+    <label class="row">
+      <span>Play through Roon</span>
+      <input type="checkbox" class="switch" bind:checked={draft.roonEnabled} />
+    </label>
+    {#if draft.roonEnabled}
+      {#if !settings.roonEnabled}
+        <p class="note">Save to connect to Roon.</p>
+      {:else if !roon.connected}
+        <p class="note">Looking for Roon. The first time, enable “Badger Audio” in Roon’s Settings → Extensions.</p>
+      {/if}
+      <label class="row">
+        <span>Zone{#if roon.core}<small>on {roon.core}</small>{/if}</span>
+        <select bind:value={draft.roonZoneId} disabled={!roon.connected}>
+          <option value="" disabled>Choose a zone</option>
+          {#each roon.zones as zone (zone.id)}
+            <option value={zone.id}>{zone.name}</option>
+          {/each}
+          {#if draft.roonZoneId && !roon.zones.some((z) => z.id === draft.roonZoneId)}
+            <option value={draft.roonZoneId}>Not available now</option>
+          {/if}
+        </select>
+      </label>
+      <label class="row">
+        <span>Roon’s folder on this Mac</span>
+        <input
+          type="text"
+          bind:value={draft.roonFolder}
+          maxlength="1000"
+          pattern="/.*"
+          title="A full path, like /Volumes/Music"
+          placeholder="Like /Volumes/Music"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </label>
+      <p class="note">
+        A folder Roon watches, shared to this Mac. Uploads and YouTube songs are copied into a “Badger Audio” folder
+        there and stay in Roon’s library. Without it, they play on this Mac.
+      </p>
+    {/if}
   </fieldset>
 
   <div class="save" class:floating={dirty}>

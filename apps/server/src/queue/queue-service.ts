@@ -9,7 +9,7 @@ import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/met
 import { Semaphore } from '../media/proc.ts';
 import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
-import { spotifyMetadata, tidalMetadata } from '../resolve/providers.ts';
+import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
 import type { SourceMonitor } from '../sources.ts';
 
 /** An error whose message is safe and useful to show to the guest. */
@@ -29,6 +29,12 @@ export interface AddResult {
   /** The duplicate request was counted as an upvote. */
   voted: boolean;
 }
+
+/**
+ * Whether a Spotify/TIDAL song can play as it is (in its app, or through Roon), or else why not.
+ * Songs that can't are matched on YouTube instead.
+ */
+export type NativeCheck = (provider: 'spotify' | 'tidal', meta: TrackMetadata) => Promise<true | string>;
 
 interface Logger {
   info(obj: unknown, msg?: string): void;
@@ -50,6 +56,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     private readonly ytdlp: YtDlp,
     private readonly sources: SourceMonitor,
     private readonly log: Logger,
+    private readonly nativeCheck: NativeCheck | null = null,
   ) {
     super();
   }
@@ -137,10 +144,11 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     if (!meta) throw new UserError(`Could not find that song on ${provider === 'spotify' ? 'Spotify' : 'TIDAL'}.`);
     this.assertDuration(meta.durationMs, settings);
 
-    const native = this.sources.isOk(provider);
-    if (!native && !settings.youtubeFallback) {
-      throw new UserError(`${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`);
-    }
+    const check = this.nativeCheck
+      ? await this.nativeCheck(provider, meta)
+      : this.sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`;
+    const native = check === true;
+    if (check !== true && !settings.youtubeFallback) throw new UserError(check);
     const base: NewQueueItem = {
       userId: user.id,
       sourceKind: provider,

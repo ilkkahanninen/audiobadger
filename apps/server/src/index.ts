@@ -6,11 +6,11 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { LogController } from 'fastify';
 import type { WebSocket } from 'ws';
-import type { DisplayServerMessage, HostServerMessage, PlayKind, ServerMessage } from '@badger/shared';
+import type { DisplayServerMessage, HostServerMessage, PlayKind, RoonView, ServerMessage } from '@badger/shared';
 import { loadConfig } from './config.ts';
 import { openDb } from './db/db.ts';
 import { KioskDisplay } from './display/kiosk.ts';
-import { Store } from './db/store.ts';
+import { Store, type QueueItem } from './db/store.ts';
 import { GuestListener } from './http/guest-listener.ts';
 import { currentUser, isLoopback, registerRoutes } from './http/routes.ts';
 import { YtDlp } from './media/ytdlp.ts';
@@ -18,11 +18,14 @@ import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
 import { SpotifyDesktopAdapter } from './playback/adapters/spotify-desktop.ts';
 import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
-import type { PlayerAdapter } from './playback/adapters/types.ts';
+import { RoonAdapter } from './playback/adapters/roon.ts';
+import type { PlayerAdapter, Players } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
 import { FillerPicker } from './playback/filler.ts';
-import { getSystemVolume } from './platform/macos/system-volume.ts';
-import { QueueService } from './queue/queue-service.ts';
+import { getSystemVolume, setSystemVolume } from './platform/macos/system-volume.ts';
+import { QueueService, type NativeCheck } from './queue/queue-service.ts';
+import { RoonConnection } from './roon/connection.ts';
+import { RoonLibrary } from './roon/library.ts';
 import { SourceMonitor } from './sources.ts';
 
 const config = loadConfig();
@@ -40,18 +43,40 @@ const store = new Store(openDb(config.dbPath));
 const ytdlp = new YtDlp(config.binDir);
 // BADGER_MPV_AO=null silences playback (for tests).
 const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : []);
-const tidal = new TidalDesktopAdapter(() => store.getSettings());
-const spotify = new SpotifyDesktopAdapter(() => store.getSettings());
-const adapters = new Map<PlayKind, PlayerAdapter>([
+const settings = () => store.getSettings();
+const tidal = new TidalDesktopAdapter(settings);
+const spotify = new SpotifyDesktopAdapter(settings);
+const roonConnection = new RoonConnection(join(config.dataDir, 'roon.json'), '1.0', log);
+const roonLibrary = new RoonLibrary(settings, config.mediaDir, log);
+const roon = new RoonAdapter(roonConnection, roonLibrary, settings);
+const byKind = new Map<PlayKind, PlayerAdapter>([
   ['file', mpv],
   ['tidal', tidal],
   ['spotify', spotify],
 ]);
-const sources = new SourceMonitor(ytdlp, [mpv, spotify, tidal]);
-const queue = new QueueService(store, config, ytdlp, sources, log);
-// Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app works.
-const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) });
-const playback = new PlaybackController(store, adapters, queue, log, fillers);
+// While Roon is on, every song plays in its zone: files once they can be added to its library.
+const viaRoon = (item: QueueItem) =>
+  roon.active && (item.playKind !== 'file' || (roonLibrary.status === 'ok' && !roonLibrary.hasFailed(item)));
+const players: Players = {
+  all: [mpv, tidal, spotify, roon],
+  for: (item) => (viaRoon(item) ? roon : byKind.get(item.playKind)),
+};
+const sources = new SourceMonitor(ytdlp, [roon, mpv, spotify, tidal]);
+// Spotify/TIDAL links play through Roon if its catalog has them, otherwise in their app.
+const nativeCheck: NativeCheck = async (provider, meta) => {
+  if (roon.active) {
+    try {
+      return (await roon.canFind(meta)) || 'Roon couldn’t find that song.';
+    } catch (err) {
+      log.warn({ err: (err as Error).message }, 'Roon search failed');
+    }
+  }
+  return sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`;
+};
+const queue = new QueueService(store, config, ytdlp, sources, log, nativeCheck);
+// Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app or Roon works.
+const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) || roon.active });
+const playback = new PlaybackController(store, players, queue, log, fillers);
 const guestListener = new GuestListener(
   app.server,
   { mainPort: config.port, host: config.host, override: config.guestPortOverride },
@@ -72,7 +97,7 @@ const displaySockets = new Set<WebSocket>();
 let volume: number | null = null;
 
 async function refreshVolume(): Promise<void> {
-  const v = await getSystemVolume();
+  const v = roon.active ? roon.volume() : await getSystemVolume();
   if (v !== volume) {
     volume = v;
     scheduleBroadcast();
@@ -99,7 +124,7 @@ function broadcast(): void {
     send(ws, { type: 'state', state: party.forUser(base, user?.bannedAt ? null : user) } satisfies ServerMessage);
   }
   if (hostSockets.size > 0) {
-    const state = party.hostState(base, volume, kiosk.status());
+    const state = party.hostState(base, volume, kiosk.status(), roonView());
     for (const ws of hostSockets) send(ws, { type: 'host-state', state } satisfies HostServerMessage);
   }
   if (displaySockets.size > 0) {
@@ -108,7 +133,38 @@ function broadcast(): void {
   }
 }
 
+function roonView(): RoonView {
+  return {
+    connected: roonConnection.paired,
+    core: roonConnection.coreName,
+    zones: roonConnection.zones().map((z) => ({ id: z.id, name: z.name })),
+  };
+}
+
+/** Connects to Roon once it's turned on, and gives back zones Badger Audio no longer plays in. */
+function syncRoon(): void {
+  const s = store.getSettings();
+  if (s.roonEnabled) roonConnection.start();
+  if (!roon.busy) void roon.release(s.roonEnabled ? s.roonZoneId : null);
+}
+
 party.on('changed', scheduleBroadcast);
+party.on('changed', syncRoon);
+roonConnection.on('changed', () => {
+  void sources.refresh();
+  void refreshVolume();
+  scheduleBroadcast();
+  playback.kick();
+});
+// The zone's volume, changed in Roon or here.
+roonConnection.on('zone', (zone) => {
+  if (roon.active && zone.id === store.getSettings().roonZoneId && roon.volume() !== volume) void refreshVolume();
+});
+// Copy files into Roon's library while they wait in the queue.
+queue.on('changed', () => {
+  if (!roon.active || roonLibrary.status !== 'ok') return;
+  for (const item of store.listItems(['queued'])) roonLibrary.prepare(item);
+});
 kiosk.on('changed', scheduleBroadcast);
 // A source coming back can make songs from earlier playable.
 sources.on('changed', () => playback.kick());
@@ -135,7 +191,24 @@ await app.register(fastifyStatic, {
   serve: hasWebBuild,
 });
 
-registerRoutes(app, { party, config, ytdlp, tidal, spotify, kiosk, guestListener, refreshVolume });
+registerRoutes(app, {
+  party,
+  config,
+  ytdlp,
+  tidal,
+  spotify,
+  kiosk,
+  guestListener,
+  refreshVolume,
+  setVolume: (v) => (roon.active ? roon.setVolume(v) : setSystemVolume(v)),
+  settingsChanged: (patch) => {
+    syncRoon();
+    if (patch.roonEnabled !== undefined || patch.roonZoneId !== undefined || patch.roonFolder !== undefined) {
+      void roonLibrary.check().then(() => sources.refresh());
+      void refreshVolume();
+    }
+  },
+});
 
 app.register(async (ws) => {
   ws.get('/ws', { websocket: true }, (socket, req) => {
@@ -159,7 +232,7 @@ app.register(async (ws) => {
     void kiosk.refreshScreens().then(scheduleBroadcast);
     send(socket, {
       type: 'host-state',
-      state: party.hostState(party.buildBase(), volume, kiosk.status()),
+      state: party.hostState(party.buildBase(), volume, kiosk.status(), roonView()),
     } satisfies HostServerMessage);
     socket.on('close', () => hostSockets.delete(socket));
   });
@@ -188,6 +261,8 @@ app.setNotFoundHandler((req, reply) => {
 
 // ---------- lifecycle ----------
 
+syncRoon();
+void roonLibrary.check();
 sources.start();
 queue.init();
 playback.init();

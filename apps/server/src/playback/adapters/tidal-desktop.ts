@@ -38,7 +38,7 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
   private connecting: Promise<Page> | null = null;
   private session: Session | null = null;
 
-  constructor(private readonly settings: () => { tidalEnabled: boolean; tidalDebugPort: number }) {
+  constructor(private readonly settings: () => { tidalEnabled: boolean; tidalDebugPort: number; roonEnabled?: boolean }) {
     super();
   }
 
@@ -49,7 +49,8 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
   async health(): Promise<SourceHealth> {
     const base = { id: 'tidal' as const, label: LABEL, incognito: 'unsupported' as const };
     if (!this.settings().tidalEnabled) {
-      return { ...base, ok: false, disabled: true, detail: 'Turned off in settings. TIDAL links play via a YouTube match.' };
+      const via = this.settings().roonEnabled ? 'through Roon' : 'via a YouTube match';
+      return { ...base, ok: false, disabled: true, detail: `Turned off in settings. TIDAL links play ${via}.` };
     }
     if (!(await exists(APP_PATH))) return { ...base, ok: false, detail: 'TIDAL app is not installed' };
     if (!(await this.debugPortOpen())) {

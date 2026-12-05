@@ -16,6 +16,7 @@ import {
   settingsSchema,
   volumeSchema,
   voteSchema,
+  type Settings,
 } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
 import { NicknameTakenError, type User } from '../db/store.ts';
@@ -25,7 +26,6 @@ import type { YtDlp } from '../media/ytdlp.ts';
 import type { Party } from '../party.ts';
 import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop.ts';
 import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
-import { setSystemVolume } from '../platform/macos/system-volume.ts';
 import { UserError } from '../queue/queue-service.ts';
 import { wifiQrText } from '../wifi.ts';
 
@@ -41,6 +41,9 @@ export interface RouteDeps {
   kiosk: KioskDisplay;
   guestListener: GuestListener;
   refreshVolume: () => Promise<void>;
+  /** Sets the Mac's volume, or the Roon zone's while songs play through Roon. */
+  setVolume: (volume: number) => Promise<void>;
+  settingsChanged: (patch: Partial<Settings>) => void;
 }
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -189,7 +192,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     });
     host.post('/api/host/volume', async (req) => {
       const { volume } = volumeSchema.parse(req.body);
-      await setSystemVolume(volume);
+      await deps.setVolume(volume);
       await deps.refreshVolume();
       return { ok: true };
     });
@@ -205,6 +208,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined || patch.spotifyEnabled !== undefined) {
         void party.sources.refresh();
       }
+      deps.settingsChanged(patch);
       return settings;
     });
     host.post('/api/host/users/:id/rename', async (req) => {

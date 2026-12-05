@@ -11,7 +11,7 @@ import type { YtDlp } from '../media/ytdlp.ts';
 import { Party } from '../party.ts';
 import { QueueService } from '../queue/queue-service.ts';
 import { SourceMonitor } from '../sources.ts';
-import type { AdapterEvents, PlayerAdapter } from './adapters/types.ts';
+import { playersByKind, type AdapterEvents, type PlayerAdapter, type PlayerKind, type Players } from './adapters/types.ts';
 import { PlaybackController } from './controller.ts';
 import { chooseFiller, FillerPicker } from './filler.ts';
 
@@ -19,7 +19,7 @@ class FakeAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
   played: number[] = [];
   stopped = 0;
   failIds = new Set<number>();
-  constructor(readonly kind: PlayKind) {
+  constructor(readonly kind: PlayerKind) {
     super();
   }
   async health(): Promise<SourceHealth> {
@@ -44,7 +44,7 @@ const silent = { info() {}, warn() {}, error() {} };
 /** Lets queued playback work run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-function setup() {
+function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players) {
   const store = new Store(openDb(':memory:'));
   const ytdlp = { search: async () => [], version: async () => '1' } as unknown as YtDlp;
   const sources = new SourceMonitor(ytdlp, []);
@@ -66,7 +66,7 @@ function setup() {
     fileExists: (path) => !missing.has(path),
     random: () => 0,
   });
-  const playback = new PlaybackController(store, adapters, queue, silent, fillers);
+  const playback = new PlaybackController(store, route ? route(adapters) : playersByKind(adapters), queue, silent, fillers);
   const party = new Party(store, queue, playback, sources, {
     status: () => ({ port: 80, error: null, override: false }),
   });
@@ -374,5 +374,26 @@ describe('chooseFiller', () => {
   it('handles one song and none', () => {
     expect(chooseFiller([songs[0]!], () => 0.5)?.id).toBe('a');
     expect(chooseFiller([], () => 0)).toBeUndefined();
+  });
+});
+
+describe('choosing a player', () => {
+  it('plays a song with its other player when the first can’t start it', async () => {
+    // Like Roon: it plays everything while it's up, and the songs' own players take over when it isn't.
+    const roon = new FakeAdapter('roon');
+    let roonUp = true;
+    roon.play = async () => {
+      roonUp = false;
+      throw new Error('The Roon zone isn’t available.');
+    };
+    const { store, playback, file, add } = setup((adapters) => ({
+      all: [...adapters.values(), roon],
+      for: (item) => (roonUp ? roon : adapters.get(item.playKind)),
+    }));
+    const a1 = add('alice', 'a1');
+    playback.init();
+    await settle();
+    expect(file.played).toEqual([a1.id]);
+    expect(store.getItem(a1.id)!.status).toBe('playing');
   });
 });
