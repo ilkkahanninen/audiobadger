@@ -33,6 +33,31 @@ export interface QueueItemView {
   addable?: boolean;
 }
 
+/** An album or playlist link: its songs, for the guest to pick from. Nothing has been added yet. */
+export interface CollectionView {
+  kind: 'album' | 'playlist';
+  title: string;
+  /** The album's artist, or who made the playlist. */
+  by: string | null;
+  artworkUrl: string | null;
+  sourceKind: SourceKind;
+  tracks: CollectionTrackView[];
+  /** The service lists only this many; the album or playlist may have more songs. */
+  truncated: boolean;
+  /** How many songs this guest can add now. */
+  room: number;
+}
+
+export interface CollectionTrackView {
+  /** A link to the single song, added like any other link. */
+  link: string;
+  title: string;
+  artist: string | null;
+  durationMs: number | null;
+  /** Why it can't be added, e.g. it's too long. */
+  problem: string | null;
+}
+
 export interface NowPlayingView extends QueueItemView {
   startedAt: number;
   positionMs: number;

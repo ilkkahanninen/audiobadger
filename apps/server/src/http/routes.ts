@@ -103,7 +103,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post('/api/queue', async (req) => {
     const user = requireUser(req, party);
     const { link } = addLinkSchema.parse(req.body);
-    const { item, duplicate, voted } = await party.queue.addLink(user, link);
+    const result = await party.queue.submitLink(user, link);
+    if ('collection' in result) return result;
+    const { item, duplicate, voted } = result;
     return { itemId: item.id, duplicate, voted, title: item.title };
   });
 

@@ -7,6 +7,9 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
     [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
   - direct links to audio files
+  - songs from an album or playlist: a link to one lists its songs, and the guest picks which to
+    add, up to their limit. Each picked song is added like a link to it. The services list at
+    most the first 100 songs of a Spotify playlist, 50 of a TIDAL playlist and 200 of others.
   - audio files uploaded from the phone
   - a song from "Played earlier" again: tapping it also lets guests copy its link. An uploaded
     song can be added again while its file is kept.

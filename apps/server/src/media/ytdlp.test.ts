@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { playlistFromJson } from './ytdlp.ts';
+
+// Shaped like `yt-dlp --flat-playlist -J` output.
+
+describe('playlistFromJson', () => {
+  it('reads a YouTube playlist, leaving out private and deleted videos', () => {
+    const entry = (id: string, title: string, duration: number | null) => ({
+      _type: 'url',
+      ie_key: 'Youtube',
+      id,
+      url: `https://www.youtube.com/watch?v=${id}`,
+      title,
+      duration,
+      channel: 'Rick Astley',
+      uploader: 'Rick Astley',
+      thumbnails: [{ url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` }],
+    });
+    const parsed = playlistFromJson({
+      _type: 'playlist',
+      extractor_key: 'YoutubeTab',
+      title: 'Popular Music Videos',
+      uploader: 'Music',
+      channel: 'Music',
+      playlist_count: 3,
+      thumbnails: [{ url: 'https://i.ytimg.com/small.jpg' }, { url: 'https://i.ytimg.com/large.jpg' }],
+      entries: [entry('dQw4w9WgXcQ', 'Never Gonna Give You Up', 213), entry('aaaaaaaaaaa', '[Private video]', null), entry('bbbbbbbbbbb', 'Together Forever', 205.4)],
+    });
+    expect(parsed).toEqual({
+      kind: 'playlist',
+      title: 'Popular Music Videos',
+      by: 'Music',
+      artworkUrl: 'https://i.ytimg.com/large.jpg',
+      tracks: [
+        { link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Never Gonna Give You Up', artist: 'Rick Astley', durationMs: 213_000 },
+        { link: 'https://www.youtube.com/watch?v=bbbbbbbbbbb', title: 'Together Forever', artist: 'Rick Astley', durationMs: 205_400 },
+      ],
+      truncated: false,
+    });
+  });
+
+  it('titles SoundCloud songs from their links', () => {
+    const parsed = playlistFromJson({
+      _type: 'playlist',
+      extractor_key: 'SoundcloudSet',
+      title: 'Soulhack',
+      uploader: 'Forss',
+      thumbnail: 'https://i1.sndcdn.com/artworks-original.jpg',
+      playlist_count: 2,
+      entries: [
+        { _type: 'url', ie_key: 'Soundcloud', id: '1', url: 'https://soundcloud.com/forss/flickermood' },
+        { _type: 'url', ie_key: 'Soundcloud', id: '2', url: 'https://soundcloud.com/forss/city_ports%C3%A5' },
+      ],
+    });
+    expect(parsed).toMatchObject({ kind: 'playlist', title: 'Soulhack', by: 'Forss', artworkUrl: 'https://i1.sndcdn.com/artworks-original.jpg' });
+    expect(parsed.tracks.map((t) => t.title)).toEqual(['Flickermood', 'City portså']);
+    expect(parsed.tracks[0]).toMatchObject({ artist: null, durationMs: null });
+  });
+
+  it('reads a Bandcamp album, which has no durations', () => {
+    const parsed = playlistFromJson({
+      _type: 'playlist',
+      extractor_key: 'BandcampAlbum',
+      title: 'Weather',
+      uploader: null,
+      playlist_count: 1,
+      entries: [{ _type: 'url', ie_key: 'Bandcamp', id: 'x', url: 'https://tycho.bandcamp.com/track/pink-and-blue', title: 'Pink & Blue' }],
+    });
+    expect(parsed).toEqual({
+      kind: 'album',
+      title: 'Weather',
+      by: null,
+      artworkUrl: null,
+      tracks: [{ link: 'https://tycho.bandcamp.com/track/pink-and-blue', title: 'Pink & Blue', artist: null, durationMs: null }],
+      truncated: false,
+    });
+  });
+
+  it('notes when there are more songs than listed', () => {
+    const entries = [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'A' }];
+    expect(playlistFromJson({ title: 'Big', playlist_count: 500, entries }).truncated).toBe(true);
+  });
+});

@@ -14,9 +14,11 @@ describe('parseLink', () => {
     expect(parseLink(input)).toEqual({ kind: 'spotify', trackId: id, url: `https://open.spotify.com/track/${id}` });
   });
 
-  it('rejects Spotify albums and playlists as collections', () => {
-    expect(parseLink(`https://open.spotify.com/album/${SP}`)).toMatchObject({ kind: 'collection', collection: 'album' });
-    expect(parseLink(`spotify:playlist:${SP}`)).toMatchObject({ kind: 'collection', collection: 'playlist' });
+  it('reads Spotify albums and playlists as collections', () => {
+    expect(parseLink(`https://open.spotify.com/album/${SP}`)).toMatchObject({ kind: 'collection', collection: 'album', id: SP });
+    expect(parseLink(`https://open.spotify.com/intl-fi/playlist/${SP}?si=x`)).toMatchObject({ collection: 'playlist', id: SP });
+    expect(parseLink(`spotify:playlist:${SP}`)).toMatchObject({ kind: 'collection', collection: 'playlist', id: SP });
+    expect(parseLink(`https://open.spotify.com/artist/${SP}`)).toMatchObject({ kind: 'collection', collection: 'artist', id: null });
   });
 
   it.each([
@@ -31,7 +33,13 @@ describe('parseLink', () => {
   });
 
   it('rejects TIDAL albums', () => {
-    expect(parseLink('https://tidal.com/browse/album/5183501')).toMatchObject({ kind: 'collection', provider: 'tidal' });
+    expect(parseLink('https://tidal.com/browse/album/5183501')).toMatchObject({ kind: 'collection', provider: 'tidal', id: '5183501' });
+    expect(parseLink('https://tidal.com/album/25th-anniversary-of-house-music/5183501')).toMatchObject({ collection: 'album', id: '5183501' });
+    expect(parseLink('https://listen.tidal.com/playlist/1b418bb8-90a7-4f87-901d-707993838346')).toMatchObject({
+      collection: 'playlist',
+      id: '1b418bb8-90a7-4f87-901d-707993838346',
+    });
+    expect(parseLink('https://tidal.com/browse/mix/0123abcdef')).toMatchObject({ collection: 'mix', id: null });
   });
 
   it('detects short links', () => {

@@ -1,3 +1,5 @@
+import type { CollectionView } from '@badger/shared';
+
 /** What adding a song answers. */
 export interface AddResponse {
   itemId: number;
@@ -7,6 +9,9 @@ export interface AddResponse {
   voted?: boolean;
   title: string;
 }
+
+/** A link was added as a song, or it's an album or playlist to pick songs from. */
+export type SubmitResponse = AddResponse | { collection: CollectionView };
 
 export class ApiError extends Error {
   constructor(

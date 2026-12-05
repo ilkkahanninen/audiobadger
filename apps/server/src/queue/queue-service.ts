@@ -3,13 +3,14 @@ import { EventEmitter } from 'node:events';
 import { constants, existsSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import { parseLink, type Settings } from '@badger/shared';
+import { parseLink, type CollectionView, type Settings, type SourceKind } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
 import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
+import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
 import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
 import type { SourceMonitor } from '../sources.ts';
@@ -30,6 +31,11 @@ export interface AddResult {
   duplicate: boolean;
   /** The duplicate request was counted as an upvote. */
   voted: boolean;
+}
+
+/** An album's or playlist's songs, listed for the guest to pick from; nothing was added. */
+export interface Listed {
+  collection: CollectionView;
 }
 
 /**
@@ -70,7 +76,19 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
 
   // ---------- adding ----------
 
+  /** A link from the add sheet: a song is added; an album or playlist is listed, to pick songs from. */
+  submitLink(user: User, link: string): Promise<AddResult | Listed> {
+    return this.handleLink(user, link, true);
+  }
+
+  /** Adds the song a link points to. */
   async addLink(user: User, link: string): Promise<AddResult> {
+    const result = await this.handleLink(user, link, false);
+    if ('collection' in result) throw new UserError('Share a single song instead.');
+    return result;
+  }
+
+  private async handleLink(user: User, link: string, list: boolean): Promise<AddResult | Listed> {
     const settings = this.store.getSettings();
     this.assertQuota(user, settings);
 
@@ -85,18 +103,45 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         throw new UserError(parsed.reason);
       case 'short':
         throw new UserError('Could not open that short link. Try the full link instead.');
-      case 'collection':
+      case 'collection': {
+        const service = parsed.provider === 'spotify' ? 'Spotify' : 'TIDAL';
+        const { collection: kind, id } = parsed;
+        if (list && id && (kind === 'album' || kind === 'playlist')) {
+          const found = parsed.provider === 'spotify' ? await spotifyCollection(kind, id) : await tidalCollection(kind, id);
+          if (!found) throw new UserError(`Couldn’t read that ${service} ${kind}. Try a link to a single song instead.`);
+          return { collection: this.collectionView(user, parsed.provider, found, settings) };
+        }
         throw new UserError(
-          `That's a ${parsed.provider === 'spotify' ? 'Spotify' : 'TIDAL'} ${parsed.collection}, not a song. Share a single song instead.`,
+          `That's a ${service} ${kind}, not a song. Share a single song${list ? ', an album or a playlist' : ''} instead.`,
         );
+      }
       case 'spotify':
       case 'tidal':
         return this.addProviderTrack(user, parsed.kind, parsed.trackId, parsed.url, settings);
       case 'direct':
         return this.addDirect(user, parsed.url);
       case 'ytdlp':
-        return this.addYtDlp(user, parsed.url, settings);
+        return this.addYtDlp(user, parsed.url, settings, list);
     }
+  }
+
+  /** What the guest picks songs from; each picked song is then added through its own link. */
+  private collectionView(user: User, sourceKind: SourceKind, c: Collection, settings: Settings): CollectionView {
+    if (c.tracks.length === 0) throw new UserError(`That ${c.kind} has no songs that can be added.`);
+    const maxMs = settings.maxDurationMin * 60_000;
+    return {
+      kind: c.kind,
+      title: c.title,
+      by: c.by,
+      artworkUrl: c.artworkUrl,
+      sourceKind,
+      tracks: c.tracks.map((t) => ({
+        ...t,
+        problem: t.durationMs !== null && t.durationMs > maxMs ? `Longer than ${settings.maxDurationMin} minutes` : null,
+      })),
+      truncated: c.truncated,
+      room: Math.max(0, settings.maxQueuedPerUser - this.store.countActiveForUser(user.id)),
+    };
   }
 
   /** Adds a song that's done to the queue again, as the user's pick. */
@@ -210,13 +255,17 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     return { item, duplicate: false, voted: false };
   }
 
-  private async addYtDlp(user: User, url: string, settings: Settings): Promise<AddResult> {
+  private async addYtDlp(user: User, url: string, settings: Settings, list: boolean): Promise<AddResult | Listed> {
     let info;
     try {
       info = await this.ytdlp.resolve(url);
     } catch (err) {
       if (err instanceof YtDlpError) throw new UserError(err.message);
       throw err;
+    }
+    if ('playlist' in info) {
+      if (!list) throw new UserError('That’s a playlist, not a song. Share a single song instead.');
+      return { collection: this.collectionView(user, 'ytdlp', info.playlist, settings) };
     }
     if (info.isLive) throw new UserError('Live streams are not supported.');
     this.assertDuration(info.durationMs, settings);

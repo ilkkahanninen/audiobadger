@@ -1,5 +1,6 @@
 import { chmod, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Collection, CollectionTrack } from '../resolve/collections.ts';
 import { lastLine, run } from './proc.ts';
 
 export interface YtInfo {
@@ -21,6 +22,9 @@ export interface YtSearchResult {
 }
 
 export class YtDlpError extends Error {}
+
+/** At most this many songs of a playlist are listed. */
+const PLAYLIST_LIMIT = 200;
 
 const RELEASE_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos';
 
@@ -106,12 +110,17 @@ export class YtDlp {
     ];
   }
 
-  async resolve(url: string): Promise<YtInfo> {
-    const { stdout } = await this.exec([...this.baseArgs(), '-J', '--', url], 60_000);
+  /**
+   * A song, or the songs of a playlist or album (listed, not resolved one by one). A video link
+   * that also names a playlist (`watch?v=…&list=…`) is just that video.
+   */
+  async resolve(url: string): Promise<YtInfo | { playlist: Collection }> {
+    const { stdout } = await this.exec(
+      [...this.baseArgs(), '--flat-playlist', '--playlist-items', `1:${PLAYLIST_LIMIT}`, '-J', '--', url],
+      60_000,
+    );
     const j = JSON.parse(stdout) as Record<string, unknown>;
-    if (j._type === 'playlist' || Array.isArray(j.entries)) {
-      throw new YtDlpError('Playlists are not supported; share a single song.');
-    }
+    if (j._type === 'playlist' || Array.isArray(j.entries)) return { playlist: playlistFromJson(j) };
     const str = (k: string) => (typeof j[k] === 'string' && j[k] ? (j[k] as string) : null);
     const duration = typeof j.duration === 'number' ? Math.round(j.duration * 1000) : null;
     const liveStatus = str('live_status');
@@ -197,4 +206,36 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** A playlist from `yt-dlp --flat-playlist -J`: YouTube playlists, SoundCloud sets, Bandcamp albums… */
+export function playlistFromJson(j: Record<string, unknown>): Collection {
+  const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' && o[k] ? (o[k] as string) : null);
+  const entries = (Array.isArray(j.entries) ? j.entries : []) as Record<string, unknown>[];
+  const tracks = entries.flatMap((e): CollectionTrack[] => {
+    const link = str(e, 'url') ?? str(e, 'webpage_url');
+    if (!link || !/^https?:\/\//.test(link)) return [];
+    const title = str(e, 'track') ?? str(e, 'title') ?? titleFromUrl(link);
+    if (!title || /^\[(private|deleted) video\]$/i.test(title)) return [];
+    const duration = typeof e.duration === 'number' && e.duration > 0 ? Math.round(e.duration * 1000) : null;
+    return [{ link, title, artist: str(e, 'artist') ?? str(e, 'channel') ?? str(e, 'uploader'), durationMs: duration }];
+  });
+  const thumbnails = Array.isArray(j.thumbnails) ? (j.thumbnails as Record<string, unknown>[]) : [];
+  const count = typeof j.playlist_count === 'number' ? j.playlist_count : null;
+  return {
+    kind: /album/i.test(str(j, 'extractor_key') ?? '') ? 'album' : 'playlist',
+    title: str(j, 'title') ?? 'Playlist',
+    by: str(j, 'artist') ?? str(j, 'uploader') ?? str(j, 'channel'),
+    artworkUrl: str(j, 'thumbnail') ?? (thumbnails.length > 0 ? str(thumbnails[thumbnails.length - 1]!, 'url') : null),
+    tracks,
+    truncated: entries.length >= PLAYLIST_LIMIT || (count !== null && count > entries.length),
+  };
+}
+
+/** Some sites list songs without titles; the link's last part reads well enough ("city-ports" → "City ports"). */
+function titleFromUrl(link: string): string | null {
+  const last = new URL(link).pathname.split('/').filter(Boolean).pop();
+  if (!last) return null;
+  const words = decodeURIComponent(last).replace(/[-_]+/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : null;
 }

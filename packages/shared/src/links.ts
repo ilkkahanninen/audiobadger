@@ -5,7 +5,8 @@ export type ParsedLink =
   | { kind: 'short'; provider: 'spotify' | 'tidal'; url: string }
   | { kind: 'direct'; url: string }
   | { kind: 'ytdlp'; url: string }
-  | { kind: 'collection'; provider: 'spotify' | 'tidal'; collection: string; url: string }
+  /** An album, playlist, artist… `id` is set for albums and playlists, whose songs can be listed. */
+  | { kind: 'collection'; provider: 'spotify' | 'tidal'; collection: string; id: string | null; url: string }
   | { kind: 'invalid'; reason: string };
 
 export const AUDIO_EXTENSIONS = [
@@ -18,6 +19,18 @@ const TIDAL_HOSTS = new Set(['tidal.com', 'www.tidal.com', 'listen.tidal.com', '
 const TIDAL_SHORT_HOSTS = new Set(['tidal.link']);
 
 const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/;
+const TIDAL_COLLECTION_ID: Record<string, RegExp> = { album: /^\d+$/, playlist: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i };
+
+/** The id of a Spotify album or playlist; null for other kinds. */
+function spotifyCollectionId(type: string | undefined, id: string | undefined): string | null {
+  return (type === 'album' || type === 'playlist') && id && SPOTIFY_ID.test(id) ? id : null;
+}
+
+/** The id of a TIDAL album or playlist: the first matching part after the kind (there may be a name before it). */
+function tidalCollectionId(parts: string[]): string | null {
+  const pattern = TIDAL_COLLECTION_ID[parts[0] ?? ''];
+  return pattern ? (parts.slice(1).find((p) => pattern.test(p)) ?? null) : null;
+}
 const URL_IN_TEXT = /(https?:\/\/[^\s<>"']+|spotify:[a-z]+:[A-Za-z0-9]+)/i;
 
 /** Extracts the first link from pasted text (share sheets often add text around the URL). */
@@ -35,7 +48,7 @@ export function parseLink(input: string): ParsedLink {
     if (type === 'track' && id && SPOTIFY_ID.test(id)) {
       return { kind: 'spotify', trackId: id, url: `https://open.spotify.com/track/${id}` };
     }
-    return { kind: 'collection', provider: 'spotify', collection: type ?? 'unknown', url: raw };
+    return { kind: 'collection', provider: 'spotify', collection: type ?? 'unknown', id: spotifyCollectionId(type, id), url: raw };
   }
 
   let url: URL;
@@ -60,7 +73,7 @@ export function parseLink(input: string): ParsedLink {
     if (type === 'track' && id && SPOTIFY_ID.test(id)) {
       return { kind: 'spotify', trackId: id, url: `https://open.spotify.com/track/${id}` };
     }
-    return { kind: 'collection', provider: 'spotify', collection: type ?? 'unknown', url: url.href };
+    return { kind: 'collection', provider: 'spotify', collection: type ?? 'unknown', id: spotifyCollectionId(type, id), url: url.href };
   }
 
   if (TIDAL_HOSTS.has(host)) {
@@ -71,7 +84,7 @@ export function parseLink(input: string): ParsedLink {
     if (id && /^\d+$/.test(id)) {
       return { kind: 'tidal', trackId: id, url: `https://tidal.com/browse/track/${id}` };
     }
-    return { kind: 'collection', provider: 'tidal', collection: parts[0] ?? 'unknown', url: url.href };
+    return { kind: 'collection', provider: 'tidal', collection: parts[0] ?? 'unknown', id: tidalCollectionId(parts), url: url.href };
   }
 
   const ext = url.pathname.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];

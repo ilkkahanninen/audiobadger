@@ -20,6 +20,7 @@
     volume: { fill: false, d: ['M11 5 6.5 9H3.5v6h3l4.5 4z', 'M15.5 9a4.5 4.5 0 0 1 0 6', 'M18.5 6a8.5 8.5 0 0 1 0 12'] },
     plus: { fill: false, d: ['M12 5v14', 'M5 12h14'] },
     close: { fill: false, d: ['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'] },
+    back: { fill: false, d: ['M15 5.5 8.5 12l6.5 6.5'] },
     check: { fill: false, d: ['m5 12.5 4.5 4.5L19 7.5'] },
     queue: { fill: false, d: ['M4 6h16', 'M4 12h16', 'M4 18h10'] },
     guests: {

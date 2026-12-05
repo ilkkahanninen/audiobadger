@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { guessProvider } from '@badger/shared';
-  import { api, uploadFile, type AddResponse } from '../lib/api';
+  import { guessProvider, type CollectionView } from '@badger/shared';
+  import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
   import Icon from '../lib/Icon.svelte';
+  import PickSongs from './PickSongs.svelte';
 
   let {
     open = $bindable(false),
@@ -12,27 +13,38 @@
   }: { open: boolean; maxQueued: number; maxUploadMb: number; onAdded: (message: string) => void } = $props();
 
   let dialog: HTMLDialogElement;
-  let fileInput: HTMLInputElement;
+  let fileInput = $state<HTMLInputElement>();
   let link = $state('');
   let busy = $state<null | 'link' | 'upload'>(null);
   let uploadProgress = $state(0);
   let error = $state<string | null>(null);
+  /** The link was an album or playlist: its songs, to pick from. */
+  let collection = $state<CollectionView | null>(null);
+  /** Picked songs are being added. */
+  let picking = $state(false);
 
+  const locked = $derived(!!busy || picking);
   const provider = $derived(link.trim() ? guessProvider(link) : null);
 
   $effect(() => {
     if (open && !dialog.open) {
       dialog.showModal();
       error = null;
+      collection = null;
     } else if (!open && dialog.open) {
       dialog.close();
     }
   });
 
   function done(res: AddResponse) {
+    finish(addedMessage(res));
+  }
+
+  function finish(message: string) {
     link = '';
+    collection = null;
     open = false;
-    onAdded(addedMessage(res));
+    onAdded(message);
   }
 
   async function addLink(e: SubmitEvent) {
@@ -40,7 +52,9 @@
     busy = 'link';
     error = null;
     try {
-      done(await api.post<AddResponse>('/api/queue', { link }));
+      const res = await api.post<SubmitResponse>('/api/queue', { link });
+      if ('collection' in res) collection = res.collection;
+      else done(res);
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -49,8 +63,8 @@
   }
 
   async function upload() {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
+    const file = fileInput?.files?.[0];
+    if (fileInput) fileInput.value = '';
     if (!file) return;
     if (file.size > maxUploadMb * 1_000_000) {
       error = `That file is too large (max ${maxUploadMb} MB).`;
@@ -73,63 +87,73 @@
   bind:this={dialog}
   aria-labelledby="add-heading"
   onclose={() => (open = false)}
-  onclick={(e) => e.target === dialog && !busy && (open = false)}
+  oncancel={(e) => locked && e.preventDefault()}
+  onclick={(e) => e.target === dialog && !locked && (open = false)}
 >
-  <div class="sheet">
+  <div class="sheet" class:tall={collection}>
     <span class="grab" aria-hidden="true"></span>
     <div class="top">
-      <h2 id="add-heading">Add a song</h2>
-      <button class="btn-icon" onclick={() => (open = false)} disabled={!!busy} aria-label="Close">
+      {#if collection}
+        <button class="btn-icon back" onclick={() => (collection = null)} disabled={picking} aria-label="Back to the link">
+          <Icon name="back" />
+        </button>
+      {/if}
+      <h2 id="add-heading">{collection ? 'Pick songs' : 'Add a song'}</h2>
+      <button class="btn-icon" onclick={() => (open = false)} disabled={locked} aria-label="Close">
         <Icon name="close" />
       </button>
     </div>
 
-    <form onsubmit={addLink}>
-      <label for="link">Paste a link</label>
+    {#if collection}
+      <PickSongs {collection} bind:busy={picking} onDone={finish} />
+    {:else}
+      <form onsubmit={addLink}>
+        <label for="link">Paste a link</label>
+        <input
+          id="link"
+          type="text"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="https://…"
+          bind:value={link}
+          disabled={!!busy}
+        />
+        <p class="hint" aria-live="polite">
+          {#if provider}
+            {provider === 'web' ? 'We’ll try to find the audio on that page.' : `${SOURCE_NAMES[provider]} link`}
+          {:else}
+            A song, album or playlist from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp and most music sites.
+          {/if}
+        </p>
+        <button class="btn btn-primary" disabled={!!busy || !link.trim()}>
+          {busy === 'link' ? 'Checking the link…' : 'Add to queue'}
+        </button>
+      </form>
+
+      <div class="or" aria-hidden="true"><span>or</span></div>
+
       <input
-        id="link"
-        type="text"
-        inputmode="url"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        placeholder="https://…"
-        bind:value={link}
+        bind:this={fileInput}
+        type="file"
+        accept="audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac"
+        class="visually-hidden"
+        id="file"
+        onchange={upload}
         disabled={!!busy}
       />
-      <p class="hint" aria-live="polite">
-        {#if provider}
-          {provider === 'web' ? 'We’ll try to find the audio on that page.' : `${SOURCE_NAMES[provider]} link`}
+      <label for="file" class="btn upload" class:disabled={!!busy}>
+        {#if busy === 'upload'}
+          Uploading… {Math.round(uploadProgress * 100)}%
         {:else}
-          Spotify, TIDAL, YouTube, SoundCloud, Bandcamp and most music sites work.
+          <Icon name="upload" /> Upload an audio file
         {/if}
-      </p>
-      <button class="btn btn-primary" disabled={!!busy || !link.trim()}>
-        {busy === 'link' ? 'Checking the link…' : 'Add to queue'}
-      </button>
-    </form>
+      </label>
 
-    <div class="or" aria-hidden="true"><span>or</span></div>
-
-    <input
-      bind:this={fileInput}
-      type="file"
-      accept="audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac"
-      class="visually-hidden"
-      id="file"
-      onchange={upload}
-      disabled={!!busy}
-    />
-    <label for="file" class="btn upload" class:disabled={!!busy}>
-      {#if busy === 'upload'}
-        Uploading… {Math.round(uploadProgress * 100)}%
-      {:else}
-        <Icon name="upload" /> Upload an audio file
-      {/if}
-    </label>
-
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <p class="limits">You can have {maxQueued} {maxQueued === 1 ? 'song' : 'songs'} waiting at a time.</p>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      <p class="limits">You can have {maxQueued} {maxQueued === 1 ? 'song' : 'songs'} waiting at a time.</p>
+    {/if}
   </div>
 </dialog>
 
@@ -164,6 +188,9 @@
     flex-direction: column;
     gap: 0.875rem;
   }
+  .sheet.tall {
+    height: min(85dvh, calc(100dvh - 2rem));
+  }
   .grab {
     align-self: center;
     width: 2.25rem;
@@ -178,7 +205,11 @@
     margin-right: -0.5rem;
   }
   .top h2 {
+    flex: 1;
     font-size: 1.375rem;
+  }
+  .back {
+    margin-left: -0.5rem;
   }
   form {
     display: flex;
