@@ -76,6 +76,8 @@
     background: var(--text);
     transform-origin: left center;
     transition: transform 250ms linear;
+    /* Moves on its own layer, without repainting what's behind it. */
+    will-change: transform;
   }
   .times {
     display: flex;

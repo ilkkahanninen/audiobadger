@@ -275,9 +275,8 @@
   }
   .card {
     border-radius: 1.2vmin;
+    /* No backdrop blur: the background is already soft, and a live blur over it shows seams. */
     background: rgb(0 0 0 / 0.38);
-    -webkit-backdrop-filter: blur(30px);
-    backdrop-filter: blur(30px);
     padding: 3vmin;
   }
   .join {
