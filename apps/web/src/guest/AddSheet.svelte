@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from 'svelte';
   import { extractLink, guessProvider, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
   import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
@@ -24,6 +25,7 @@
   const SOURCE_KEY = 'badger:searchSource';
 
   let dialog: HTMLDialogElement;
+  let linkInput: HTMLInputElement | undefined;
   let fileInput = $state<HTMLInputElement>();
   let link = $state('');
   let busy = $state<null | 'link' | 'search' | 'upload'>(null);
@@ -66,9 +68,25 @@
       collection = null;
       searches = {};
     } else if (!open && dialog.open) {
+      // Put the keyboard away before the field goes; see submit().
+      blurFocus();
       dialog.close();
     }
   });
+
+  /**
+   * Opens the sheet with the field focused, so one more tap on it offers Paste. Call it from the
+   * tap itself: iOS shows the keyboard only for focus given while handling a tap.
+   */
+  export function show() {
+    open = true;
+    flushSync();
+    linkInput?.focus();
+  }
+
+  function blurFocus() {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
 
   function done(res: AddResponse) {
     finish(addedMessage(res));
@@ -87,7 +105,7 @@
     // Close the keyboard before the field is disabled or replaced by the song picker. iOS Safari
     // otherwise hides it without scrolling back, and taps land below where they're aimed (on the
     // first song instead of the close button) until the page is scrolled.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    blurFocus();
     if (isLink) void addLink();
     else void runSearch();
   }
@@ -195,6 +213,7 @@
       <form onsubmit={submit}>
         <label for="link">{canSearch ? 'Search or paste a link' : 'Paste a link'}</label>
         <input
+          bind:this={linkInput}
           id="link"
           type="text"
           inputmode={canSearch ? 'search' : 'url'}

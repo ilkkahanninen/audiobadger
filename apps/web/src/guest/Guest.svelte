@@ -13,6 +13,7 @@
   $effect(() => live.start());
 
   let adding = $state(false);
+  let addSheet: AddSheet | undefined = $state();
   let renaming = $state(false);
   let toast = $state<{ text: string; error: boolean } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -78,7 +79,7 @@
         {#if toast.error}<Icon name="error" size={20} />{/if}<span>{toast.text}</span>
       </p>
     {/if}
-    <button class="btn btn-primary add" onclick={() => (adding = true)} disabled={full}>
+    <button class="btn btn-primary add" onclick={() => addSheet?.show()} disabled={full}>
       {#if full}
         You have {myWaiting} songs waiting
       {:else}
@@ -88,6 +89,7 @@
   </div>
 
   <AddSheet
+    bind:this={addSheet}
     bind:open={adding}
     maxQueued={s.limits.maxQueuedPerUser}
     maxUploadMb={s.limits.maxUploadMb}

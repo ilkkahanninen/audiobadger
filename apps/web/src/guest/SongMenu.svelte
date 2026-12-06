@@ -8,7 +8,7 @@
 
   /**
    * What can be done with a song from "Played earlier", as a bottom sheet like TIDAL's track
-   * menu: add it to the queue again, copy its link, and for co-hosts, remove it from the history.
+   * menu: add it to the queue again, copy or open its link, and for co-hosts, remove it from the history.
    */
   let {
     item = $bindable(null),
@@ -123,6 +123,12 @@
               <span class="label">Copy link</span>
             </button>
           </li>
+          <li>
+            <a href={song.url} target="_blank" rel="noopener noreferrer" onclick={() => (item = null)}>
+              <Icon name="open" />
+              <span class="label">Go to link</span>
+            </a>
+          </li>
         {/if}
         {#if cohost}
           <li>
@@ -224,7 +230,8 @@
     margin: 0 calc(var(--edge) * -0.5);
     padding: 0;
   }
-  .actions button {
+  .actions button,
+  .actions a {
     width: 100%;
     min-height: 3.5rem;
     display: flex;
@@ -235,10 +242,14 @@
     text-align: left;
     font-size: 1rem;
     font-weight: 500;
+    color: inherit;
+    text-decoration: none;
     transition: background-color 100ms;
   }
   .actions button:not(:disabled):hover,
-  .actions button:not(:disabled):active {
+  .actions button:not(:disabled):active,
+  .actions a:hover,
+  .actions a:active {
     background: var(--hover);
   }
   .actions button:disabled {

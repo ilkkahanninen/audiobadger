@@ -11,13 +11,14 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
     song that's already waiting is marked, and tapping it votes for it. Bandcamp can't be
     searched (it has no way for apps to), but Bandcamp links work.
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
-    [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
+    [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports. The add sheet opens with the keyboard up,
+    so one more tap on the field offers Paste.
   - direct links to audio files
   - songs from an album or playlist: a link to one lists its songs, and the guest picks which to
     add, up to their limit. Each picked song is added like a link to it. The services list at
     most the first 100 songs of a Spotify playlist, 50 of a TIDAL playlist and 200 of others.
   - audio files uploaded from the phone
-  - a song from "Played earlier" again: tapping it also lets guests copy its link. An uploaded
+  - a song from "Played earlier" again: tapping it also lets guests copy its link or open it in a new tab. An uploaded
     song can be added again while its file is kept. "Played earlier" shows the latest 5 songs, and
     the rest of the last 24 hours with "Show more". Older songs aren't listed, but can still play
     in quiet moments.
