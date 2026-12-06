@@ -91,7 +91,7 @@
     bind:open={adding}
     maxQueued={s.limits.maxQueuedPerUser}
     maxUploadMb={s.limits.maxUploadMb}
-    canSearch={s.canSearch}
+    sources={s.searchSources}
     onAdded={(m) => notify(m)}
   />
   <NameSheet bind:open={renaming} nickname={s.me.nickname} onDone={(m) => notify(m)} />

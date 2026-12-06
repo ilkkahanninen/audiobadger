@@ -16,6 +16,7 @@
 
   function privacy(s: SourceHealth): string {
     if (s.id === 'tidal') return 'TIDAL has no private mode, so plays appear in the logged-in account’s history.';
+    if (s.id === 'tidal-search') return 'Searches use the app’s keys, not an account: nothing is saved anywhere.';
     if (s.id === 'roon') return 'Plays appear in Roon’s history, and in the linked TIDAL or Qobuz account’s history.';
     if (s.id === 'spotify') {
       return 'Plays appear in the account’s listening history unless you start a Private session in Spotify (profile picture → Private session).';

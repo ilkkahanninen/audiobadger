@@ -13,6 +13,7 @@ import {
   joinSchema,
   renameSchema,
   roleSchema,
+  roonAddSchema,
   searchSchema,
   settingsSchema,
   volumeSchema,
@@ -26,6 +27,7 @@ import type { GuestListener } from './guest-listener.ts';
 import type { YtDlp } from '../media/ytdlp.ts';
 import type { Party } from '../party.ts';
 import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop.ts';
+import { roonImageUrl } from '../playback/adapters/roon.ts';
 import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
 import { UserError } from '../queue/queue-service.ts';
 import { wifiQrText } from '../wifi.ts';
@@ -45,6 +47,8 @@ export interface RouteDeps {
   /** Sets the Mac's volume, or the Roon zone's while songs play through Roon. */
   setVolume: (volume: number) => Promise<void>;
   settingsChanged: (patch: Partial<Settings>) => void;
+  /** Artwork of a song found by searching Roon; null when Roon is off or has none. */
+  roonImage: (key: string) => Promise<{ contentType: string; data: Buffer } | null>;
 }
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -120,8 +124,26 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 
   app.get('/api/search', async (req) => {
     const user = requireUser(req, party);
-    const { q } = searchSchema.parse(req.query);
-    return { results: await party.queue.search(user, q) };
+    const { q, source } = searchSchema.parse(req.query);
+    if (!party.searchSources().includes(source)) throw new UserError('Searching there isn’t available right now. Try another tab.');
+    return { results: await party.queue.search(user, q, source) };
+  });
+
+  // A song found by searching Roon (it has no link).
+  app.post('/api/queue/roon', async (req) => {
+    const user = requireUser(req, party);
+    const { title, artist, imageKey } = roonAddSchema.parse(req.body);
+    const artworkUrl = imageKey ? roonImageUrl(imageKey) : null;
+    const { item, duplicate, voted } = await party.queue.addRoonTrack(user, { title, artist: artist || null, artworkUrl });
+    return { itemId: item.id, duplicate, voted, title: item.title };
+  });
+
+  // Artwork of songs found on Roon: public, as the party screen shows it too.
+  app.get('/api/roon/image/:key', async (req, reply) => {
+    const { key } = z.object({ key: z.string().min(1).max(200) }).parse(req.params);
+    const image = await deps.roonImage(key);
+    if (!image) return reply.status(404).send({ error: 'No such image.' });
+    return reply.header('content-type', image.contentType).header('cache-control', 'public, max-age=86400').send(image.data);
   });
 
   app.post('/api/uploads', async (req) => {
@@ -241,7 +263,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       const patch = settingsSchema.partial().parse(req.body);
       const settings = party.updateSettings(patch);
       if (patch.guestPort !== undefined) await deps.guestListener.apply(settings.guestPort);
-      if (patch.tidalEnabled !== undefined || patch.tidalDebugPort !== undefined || patch.spotifyEnabled !== undefined) {
+      const sourcesChanged = ['tidalEnabled', 'tidalDebugPort', 'spotifyEnabled', 'tidalClientId', 'tidalClientSecret', 'tidalCountry'] as const;
+      if (sourcesChanged.some((key) => patch[key] !== undefined)) {
         void party.sources.refresh();
       }
       deps.settingsChanged(patch);

@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
-export type SourceKind = 'spotify' | 'tidal' | 'ytdlp' | 'direct' | 'upload';
-export type PlayKind = 'spotify' | 'tidal' | 'file';
+/** `roon`: a song found by searching Roon; it plays through Roon, found again by title and artist. */
+export type SourceKind = 'spotify' | 'tidal' | 'ytdlp' | 'direct' | 'upload' | 'roon';
+export type PlayKind = 'spotify' | 'tidal' | 'file' | 'roon';
+/** Where guests can search for songs, in the order the tabs are shown. */
+export const SEARCH_SOURCES = ['roon', 'tidal', 'youtube'] as const;
+export type SearchSource = (typeof SEARCH_SOURCES)[number];
 export type ItemStatus = 'pending' | 'queued' | 'playing' | 'played' | 'skipped' | 'failed' | 'removed';
 export type UserRole = 'guest' | 'cohost';
 
@@ -22,7 +26,7 @@ export interface QueueItemView {
   artworkUrl: string | null;
   durationMs: number | null;
   status: ItemStatus;
-  /** Set when a Spotify/TIDAL item is played via a YouTube match instead. */
+  /** Set when a Spotify/TIDAL/Roon item is played via a YouTube match instead. */
   fallback: 'youtube' | null;
   error: string | null;
   votes: number;
@@ -58,9 +62,13 @@ export interface CollectionTrackView {
   problem: string | null;
 }
 
-/** A song found by searching, to add through its link. */
+/** A song found by searching: added through its link, or for Roon, its title and artist. */
 export interface SearchResultView {
-  link: string;
+  /** Identifies the result in its list. */
+  key: string;
+  link: string | null;
+  /** What to add, for a song found on Roon (it has no link). */
+  roon: { title: string; artist: string; imageKey: string | null } | null;
   title: string;
   artist: string | null;
   artworkUrl: string | null;
@@ -95,8 +103,8 @@ export interface PartyStateView {
   myFailed: QueueItemView[];
   recent: QueueItemView[];
   limits: { maxQueuedPerUser: number; maxUploadMb: number; maxDurationMin: number };
-  /** Songs can be searched for (on YouTube), not only added by link. */
-  canSearch: boolean;
+  /** Where songs can be searched for, not only added by link. Empty: nowhere. */
+  searchSources: SearchSource[];
   serverTime: number;
 }
 
@@ -153,7 +161,7 @@ export interface DisplayStatus {
 export type IncognitoState = 'on' | 'off' | 'unsupported' | 'unknown';
 
 export interface SourceHealth {
-  id: 'file' | 'ytdlp' | 'tidal' | 'spotify' | 'roon';
+  id: 'file' | 'ytdlp' | 'tidal' | 'spotify' | 'roon' | 'tidal-search';
   label: string;
   ok: boolean;
   detail: string;
@@ -228,6 +236,15 @@ export const settingsSchema = z.object({
   spotifyEnabled: z.boolean(),
   tidalEnabled: z.boolean(),
   tidalDebugPort: z.number().int().min(1024).max(65535),
+  /** A TIDAL developer app's credentials, for searching TIDAL. Empty: no TIDAL search. */
+  tidalClientId: z.string().trim().max(100),
+  tidalClientSecret: z.string().trim().max(200),
+  /** Whose TIDAL catalog to search (ISO country code). Empty: this Mac's region. */
+  tidalCountry: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((v) => v === '' || /^[A-Z]{2}$/.test(v), 'The country must be a two-letter code, like FI or US.'),
   /** Play songs in a Roon zone instead of on this Mac. */
   roonEnabled: z.boolean(),
   roonZoneId: z.string().max(200),
@@ -255,6 +272,9 @@ export const DEFAULT_SETTINGS: Settings = {
   spotifyEnabled: true,
   tidalEnabled: true,
   tidalDebugPort: 9223,
+  tidalClientId: '',
+  tidalClientSecret: '',
+  tidalCountry: '',
   roonEnabled: false,
   roonZoneId: '',
   roonFolder: '',
@@ -267,7 +287,13 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const joinSchema = z.object({ nickname: z.string().trim().min(1).max(24) });
 export const addLinkSchema = z.object({ link: z.string().trim().min(1).max(2000) });
-export const searchSchema = z.object({ q: z.string().trim().min(1).max(200) });
+export const searchSchema = z.object({ q: z.string().trim().min(1).max(200), source: z.enum(SEARCH_SOURCES).default('youtube') });
+/** A song found by searching Roon. */
+export const roonAddSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  artist: z.string().trim().max(300),
+  imageKey: z.string().trim().max(200).nullable().default(null),
+});
 export const voteSchema = z.object({ vote: z.boolean() });
 export const renameSchema = z.object({ nickname: z.string().trim().min(1).max(24) });
 export const roleSchema = z.object({ role: z.enum(['guest', 'cohost']) });

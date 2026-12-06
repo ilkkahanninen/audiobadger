@@ -18,12 +18,13 @@ import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
 import { SpotifyDesktopAdapter } from './playback/adapters/spotify-desktop.ts';
 import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
-import { RoonAdapter } from './playback/adapters/roon.ts';
+import { RoonAdapter, roonImageUrl } from './playback/adapters/roon.ts';
 import type { PlayerAdapter, Players } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
 import { FillerPicker } from './playback/filler.ts';
 import { getSystemVolume, setSystemVolume } from './platform/macos/system-volume.ts';
-import { QueueService, type NativeCheck } from './queue/queue-service.ts';
+import { QueueService, roonSourceRef, type NativeCheck, type Searchers } from './queue/queue-service.ts';
+import { TidalApi } from './resolve/tidal-api.ts';
 import { RoonConnection } from './roon/connection.ts';
 import { RoonLibrary } from './roon/library.ts';
 import { SourceMonitor } from './sources.ts';
@@ -65,8 +66,10 @@ const players: Players = {
   all: [mpv, tidal, spotify, roon],
   for: (item) => (viaRoon(item) ? roon : byKind.get(item.playKind)),
 };
-const sources = new SourceMonitor(ytdlp, [roon, mpv, spotify, tidal]);
-// Spotify/TIDAL links play through Roon if its catalog has them, otherwise in their app.
+const tidalApi = new TidalApi(settings);
+const sources = new SourceMonitor(ytdlp, [roon, mpv, spotify, tidal, tidalApi]);
+// Spotify/TIDAL links play through Roon if its catalog has them, otherwise in their app. Songs
+// found by searching Roon play only through Roon.
 const nativeCheck: NativeCheck = async (provider, meta) => {
   if (roon.active) {
     try {
@@ -81,9 +84,33 @@ const nativeCheck: NativeCheck = async (provider, meta) => {
       log.warn({ err: (err as Error).message }, 'Roon search failed');
     }
   }
+  if (provider === 'roon') return 'Roon isn’t playing songs right now.';
   return sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`;
 };
-const queue = new QueueService(store, config, ytdlp, sources, log, nativeCheck);
+// Guests' searches besides YouTube's. Which ones are offered is decided by Party.searchSources.
+const searchers: Searchers = {
+  roon: async (query) =>
+    (await roon.search(query)).map((t) => ({
+      sourceRef: roonSourceRef(t.title, t.subtitle),
+      link: null,
+      roon: { title: t.title, artist: t.subtitle, imageKey: t.imageKey ?? null },
+      title: t.title,
+      artist: t.subtitle || null,
+      artworkUrl: t.imageKey ? roonImageUrl(t.imageKey) : null,
+      durationMs: null,
+    })),
+  tidal: async (query) =>
+    (await tidalApi.search(query)).map((t) => ({
+      sourceRef: `tidal:track:${t.id}`,
+      link: `https://tidal.com/browse/track/${t.id}`,
+      roon: null,
+      title: t.title,
+      artist: t.artist,
+      artworkUrl: t.artworkUrl,
+      durationMs: t.durationMs,
+    })),
+};
+const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers });
 // Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app or Roon works.
 const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) || roon.active });
 const playback = new PlaybackController(store, players, queue, log, fillers);
@@ -218,6 +245,7 @@ registerRoutes(app, {
       void refreshVolume();
     }
   },
+  roonImage: (key) => roon.image(key),
 });
 
 app.register(async (ws) => {

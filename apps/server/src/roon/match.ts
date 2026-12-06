@@ -2,6 +2,8 @@
 export interface RoonTrack {
   title: string;
   subtitle: string;
+  /** For its artwork, from Roon's image service. */
+  imageKey?: string | null;
 }
 
 export interface RoonTarget {

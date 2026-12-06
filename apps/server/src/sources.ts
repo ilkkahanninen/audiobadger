@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import type { SourceHealth } from '@badger/shared';
 import type { YtDlp } from './media/ytdlp.ts';
-import type { PlayerAdapter } from './playback/adapters/types.ts';
+/** Anything whose state is shown under "Music sources": the players, and TIDAL search. */
+export interface HealthSource {
+  health(): Promise<SourceHealth>;
+}
 
 /** Periodically checks every playback source and caches the result for the host UI and the queue. */
 export class SourceMonitor extends EventEmitter<{ changed: [] }> {
@@ -12,7 +15,7 @@ export class SourceMonitor extends EventEmitter<{ changed: [] }> {
 
   constructor(
     private readonly ytdlp: YtDlp,
-    private readonly adapters: PlayerAdapter[],
+    private readonly adapters: HealthSource[],
   ) {
     super();
   }

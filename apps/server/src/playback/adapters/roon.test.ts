@@ -46,6 +46,9 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
   async searchTracks(_query: string, scope: RoonScope) {
     return scope === 'library' ? this.library : this.catalog;
   }
+  async image(key: string) {
+    return key === 'art-1' ? { contentType: 'image/jpeg', data: Buffer.from('jpeg') } : null;
+  }
   async playTrack(_zoneId: string, _query: string, scope: RoonScope, choose: (tracks: RoonTrack[]) => RoonTrack | null) {
     const chosen = choose(scope === 'library' ? this.library : this.catalog);
     if (!chosen) return null;
@@ -215,6 +218,25 @@ describe('RoonAdapter', () => {
     expect(found.query).toBe('Daft Punk Get Lucky');
     expect(found.match?.title).toBe('Get Lucky (feat. Pharrell Williams and Nile Rodgers)');
     expect((await adapter.find({ title: 'Something Else', artist: 'Nobody' })).match).toBeNull();
+  });
+
+  it('searches for the title alone when Roon’s artist line starts with a composer', async () => {
+    const { roon, adapter } = setup();
+    const queries: string[] = [];
+    roon.searchTracks = async (query: string) => (queries.push(query), query === 'Get Lucky' ? roon.catalog : []);
+    const found = await adapter.find({ title: 'Get Lucky', artist: 'Thomas Bangalter, Daft Punk' });
+    expect(queries).toEqual(['Thomas Bangalter Get Lucky', 'Get Lucky']);
+    expect(found).toMatchObject({ query: 'Get Lucky', match: { title: 'Get Lucky (feat. Pharrell Williams and Nile Rodgers)' } });
+  });
+
+  it('lets guests search its catalog, with artwork', async () => {
+    const { roon, adapter } = setup();
+    roon.catalog = Array.from({ length: 20 }, (_, i) => ({ title: `Song ${i}`, subtitle: 'Someone', imageKey: i === 0 ? 'art-1' : null }));
+    const found = await adapter.search('song');
+    expect(found).toHaveLength(12);
+    expect(found[0]).toEqual({ title: 'Song 0', subtitle: 'Someone', imageKey: 'art-1' });
+    expect(await adapter.image('art-1')).toEqual({ contentType: 'image/jpeg', data: Buffer.from('jpeg') });
+    expect(await adapter.image('nope')).toBeNull();
   });
 
   it('fails when Roon has no match', async () => {

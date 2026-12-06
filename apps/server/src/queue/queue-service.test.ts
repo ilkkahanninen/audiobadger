@@ -8,7 +8,7 @@ import { Store } from '../db/store.ts';
 import { YtDlpError, type YtDlp, type YtInfo, type YtSearchResult } from '../media/ytdlp.ts';
 import type { Collection } from '../resolve/collections.ts';
 import { SourceMonitor } from '../sources.ts';
-import { QueueService, UserError, type NativeCheck } from './queue-service.ts';
+import { QueueService, roonSourceRef, UserError, type FoundSong, type NativeCheck, type Searchers } from './queue-service.ts';
 
 const collections = vi.hoisted(() => ({ spotify: vi.fn(), tidal: vi.fn() }));
 vi.mock('../resolve/collections.ts', () => ({
@@ -42,7 +42,7 @@ function song(id: string): YtInfo {
   return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false };
 }
 
-function setup(nativeCheck: NativeCheck | null = null) {
+function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}) {
   const store = new Store(openDb(':memory:'));
   const resolve = vi.fn(async (url: string): Promise<YtInfo | { playlist: Collection }> =>
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
@@ -52,7 +52,7 @@ function setup(nativeCheck: NativeCheck | null = null) {
   const ytdlp = { resolve, download: () => new Promise(() => {}), search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
-  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, nativeCheck, [1, 1, 1]);
+  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, { nativeCheck, nativeRetryMs: [1, 1, 1], searchers });
   const user = store.createUser('ann', 'hash-ann');
   return { store, queue, resolve, search, user };
 }
@@ -164,7 +164,9 @@ describe('search', () => {
     await queue.submitLink(user, 'https://www.youtube.com/watch?v=ddddddddddd');
     expect(await queue.search(store.createUser('bob', 'hash-bob'), '  never   gonna ')).toEqual([
       {
+        key: 'Youtube:dQw4w9WgXcQ',
         link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        roon: null,
         title: 'Never Gonna Give You Up',
         artist: 'Rick Astley',
         artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
@@ -173,7 +175,9 @@ describe('search', () => {
         inQueue: null,
       },
       {
+        key: 'Youtube:ddddddddddd',
         link: 'https://www.youtube.com/watch?v=ddddddddddd',
+        roon: null,
         title: 'Ten hours of it',
         artist: 'Someone',
         artworkUrl: null,
@@ -253,5 +257,96 @@ describe('a TIDAL song Roon doesn’t find when it’s added', () => {
     expect(check).toHaveBeenCalledTimes(1);
     expect(search).not.toHaveBeenCalled();
     expect(store.getItem(item.id)).toMatchObject({ status: 'removed', fallback: null });
+  });
+});
+
+describe('searching Roon and TIDAL', () => {
+  const tidalSong = (id: string, title: string, durationMs = 200_000): FoundSong => ({
+    sourceRef: `tidal:track:${id}`,
+    link: `https://tidal.com/browse/track/${id}`,
+    roon: null,
+    title,
+    artist: 'Daft Punk',
+    artworkUrl: null,
+    durationMs,
+  });
+  const roonSong = (title: string, artist: string): FoundSong => ({
+    sourceRef: roonSourceRef(title, artist),
+    link: null,
+    roon: { title, artist, imageKey: 'k1' },
+    title,
+    artist,
+    artworkUrl: '/api/roon/image/k1',
+    durationMs: null,
+  });
+
+  it('searches the chosen source, lists each song once, and remembers each source’s results apart', async () => {
+    const tidal = vi.fn(async () => [tidalSong('1', 'Get Lucky'), tidalSong('1', 'Get Lucky'), tidalSong('2', 'Long', 13 * 60_000)]);
+    const roon = vi.fn(async () => [roonSong('Get Lucky', 'Daft Punk')]);
+    const { queue, search, user } = setup(null, { tidal, roon });
+
+    const found = await queue.search(user, 'get lucky', 'tidal');
+    expect(found.map((r) => [r.key, r.link, r.problem])).toEqual([
+      ['tidal:track:1', 'https://tidal.com/browse/track/1', null],
+      ['tidal:track:2', 'https://tidal.com/browse/track/2', 'Longer than 12 minutes'],
+    ]);
+    await queue.search(user, 'Get  Lucky', 'tidal');
+    expect(tidal).toHaveBeenCalledTimes(1);
+
+    expect(await queue.search(user, 'get lucky', 'roon')).toEqual([
+      expect.objectContaining({ key: roonSourceRef('Get Lucky', 'Daft Punk'), link: null, roon: { title: 'Get Lucky', artist: 'Daft Punk', imageKey: 'k1' } }),
+    ]);
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('marks a TIDAL result that’s already in the queue', async () => {
+    tidalMetadata.mockResolvedValueOnce({ title: 'Get Lucky', artist: 'Daft Punk', artworkUrl: null, durationMs: null });
+    const { queue, store, user } = setup(async () => true, { tidal: async () => [tidalSong('12345', 'Get Lucky')] });
+    await queue.submitLink(user, 'https://tidal.com/browse/track/12345');
+    expect((await queue.search(store.createUser('bob', 'hash-bob'), 'get lucky', 'tidal'))[0]!.inQueue).toBe('waiting');
+  });
+
+  it('explains a failed search, and a source that isn’t set up', async () => {
+    const { queue, user } = setup(null, {
+      tidal: async () => {
+        throw new Error('TIDAL answered 500.');
+      },
+    });
+    await expect(queue.search(user, 'anything', 'tidal')).rejects.toThrow('Searching TIDAL isn’t working right now. Try another tab, or paste a link.');
+    await expect(queue.search(user, 'anything', 'roon')).rejects.toThrow('Searching Roon isn’t available right now.');
+  });
+});
+
+describe('a song found on Roon', () => {
+  const song = { title: 'Get Lucky', artist: 'Daft Punk', artworkUrl: '/api/roon/image/k1' };
+  const ref = roonSourceRef('Get Lucky', 'Daft Punk');
+
+  it('plays through Roon when Roon finds it', async () => {
+    const check: Mock<NativeCheck> = vi.fn(async () => true as const);
+    const { queue, user } = setup(check);
+    const { item } = await queue.addRoonTrack(user, song);
+    expect(item).toMatchObject({ sourceKind: 'roon', playKind: 'roon', status: 'queued', url: null, sourceRef: ref, playRef: ref });
+    expect(item.artworkUrl).toBe('/api/roon/image/k1');
+    expect(check).toHaveBeenCalledWith('roon', expect.objectContaining({ title: 'Get Lucky', artist: 'Daft Punk' }));
+  });
+
+  it('is found on YouTube when Roon isn’t playing songs', async () => {
+    const { queue, store, search, user } = setup(async () => 'Roon isn’t playing songs right now.');
+    const { item } = await queue.addRoonTrack(user, song);
+    expect(item.status).toBe('pending');
+    await vi.waitFor(() => expect(search).toHaveBeenCalled());
+    expect(store.getItem(item.id)).toMatchObject({ playKind: 'file', fallback: 'youtube' });
+  });
+
+  it('becomes a vote when someone else adds it too, and can be added again from the history', async () => {
+    const { queue, store, user } = setup(async () => true);
+    const { item } = await queue.addRoonTrack(user, song);
+    const bob = store.createUser('bob', 'hash-bob');
+    expect(await queue.addRoonTrack(bob, { ...song, title: 'get lucky' })).toMatchObject({ duplicate: true, voted: true });
+
+    store.updateItem(item.id, { status: 'played', endedAt: Date.now() });
+    const again = await queue.addAgain(bob, item.id);
+    expect(again.duplicate).toBe(false);
+    expect(again.item).toMatchObject({ sourceKind: 'roon', title: 'Get Lucky', userId: bob.id, artworkUrl: '/api/roon/image/k1' });
   });
 });

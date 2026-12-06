@@ -132,13 +132,27 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
   }
 
   /**
-   * Looks for a Spotify or TIDAL song in Roon's catalog, when it's added: the match, if any, with
-   * what was searched for and what Roon returned, to tell a slow search from a real mismatch.
+   * Looks for a Spotify, TIDAL or Roon song in Roon's catalog, when it's added: the match, if any,
+   * with what was searched for and what Roon returned, to tell a slow search from a real mismatch.
    */
   async find(target: RoonTarget): Promise<{ query: string; match: RoonTrack | null; tracks: RoonTrack[] }> {
-    const query = catalogQuery(target);
-    const tracks = await this.client.searchTracks(query, 'catalog');
-    return { query, match: pickTrack(target, tracks), tracks };
+    let last = { query: '', match: null as RoonTrack | null, tracks: [] as RoonTrack[] };
+    for (const query of catalogQueries(target)) {
+      const tracks = await this.client.searchTracks(query, 'catalog');
+      last = { query, match: pickTrack(target, tracks), tracks };
+      if (last.match) break;
+    }
+    return last;
+  }
+
+  /** Songs in Roon's catalog (its library and linked services like TIDAL) matching a guest's search. */
+  async search(query: string, limit = 12): Promise<RoonTrack[]> {
+    return (await this.client.searchTracks(query, 'catalog')).slice(0, limit);
+  }
+
+  /** Artwork of a search result. */
+  image(key: string): Promise<{ contentType: string; data: Buffer } | null> {
+    return this.client.image(key);
   }
 
   async play(item: QueueItem): Promise<void> {
@@ -256,7 +270,13 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       }
     } else {
       const target = { title: item.title, artist: item.artist };
-      play = () => this.client.playTrack(session.zoneId, catalogQuery(target), 'catalog', (tracks) => pickTrack(target, tracks));
+      play = async () => {
+        for (const query of catalogQueries(target)) {
+          const found = await this.client.playTrack(session.zoneId, query, 'catalog', (tracks) => pickTrack(target, tracks));
+          if (found) return found;
+        }
+        return null;
+      };
       chosen = await play();
       for (const pause of this.timing.catalogRetryMs) {
         if (chosen) break;
@@ -359,9 +379,23 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
   }
 }
 
+/** Where guests' phones load a Roon search result's artwork from (served by this app). */
+export function roonImageUrl(imageKey: string): string {
+  return `/api/roon/image/${encodeURIComponent(imageKey)}`;
+}
+
 /** "Daft Punk Get Lucky": the first artist and the title without extras. */
 export function catalogQuery(target: RoonTarget): string {
   return [target.artist ? primaryArtist(target.artist) : '', searchTitle(target.title)].filter(Boolean).join(' ');
+}
+
+/**
+ * What to search Roon for, in turn: the first artist and the title, then the title alone. Roon's
+ * own artist lines (songs found by searching Roon) can start with a composer, which a search for
+ * the song may not find.
+ */
+export function catalogQueries(target: RoonTarget): string[] {
+  return [...new Set([catalogQuery(target), searchTitle(target.title)])];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

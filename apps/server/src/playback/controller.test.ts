@@ -10,7 +10,7 @@ import { Store, type NewQueueItem, type QueueItem, type User } from '../db/store
 import type { YtDlp } from '../media/ytdlp.ts';
 import { Party } from '../party.ts';
 import { QueueService } from '../queue/queue-service.ts';
-import { SourceMonitor } from '../sources.ts';
+import { SourceMonitor, type HealthSource } from '../sources.ts';
 import { playersByKind, type AdapterEvents, type PlayerAdapter, type PlayerKind, type Players } from './adapters/types.ts';
 import { PlaybackController } from './controller.ts';
 import { chooseFiller, FillerPicker } from './filler.ts';
@@ -44,10 +44,10 @@ const silent = { info() {}, warn() {}, error() {} };
 /** Lets queued playback work run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players) {
+function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players, health: HealthSource[] = []) {
   const store = new Store(openDb(':memory:'));
   const ytdlp = { search: async () => [], version: async () => '1' } as unknown as YtDlp;
-  const sources = new SourceMonitor(ytdlp, []);
+  const sources = new SourceMonitor(ytdlp, health);
   const dataDir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dataDir, uploadsDir: dataDir, port: 0 } as AppConfig;
   const queue = new QueueService(store, config, ytdlp, sources, silent);
@@ -98,7 +98,7 @@ function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players) {
   /** A song that already played, ending at `endedAt`. */
   const played = (name: string, title: string, endedAt: number, extra: Partial<QueueItem> = {}) =>
     store.updateItem(add(name, title).id, { status: 'played', startedAt: endedAt - 180_000, endedAt, ...extra });
-  return { store, queue, playback, party, file, tidal, spotify, user, add, played, missing, unavailable };
+  return { store, queue, playback, party, sources, file, tidal, spotify, user, add, played, missing, unavailable };
 }
 
 describe('PlaybackController', () => {
@@ -176,6 +176,27 @@ describe('PlaybackController', () => {
     expect(store.getItem(t1.id)?.error).toMatch(/No YouTube match/);
     // A failed attempt must not count as "played" for the tie-break.
     expect(store.getItem(t1.id)?.startedAt).toBeNull();
+  });
+
+  it('finds a song from Roon on YouTube when Roon is off by its turn', async () => {
+    const { store, playback, add } = setup();
+    const r1 = add('alice', 'r1', { sourceKind: 'roon', playKind: 'roon', playRef: 'roon:|r1', filePath: null });
+    playback.init();
+    await vi.waitFor(() => expect(store.getItem(r1.id)?.fallback).toBe('youtube'));
+    await vi.waitFor(() => expect(store.getItem(r1.id)?.error).toMatch(/No YouTube match/));
+  });
+
+  it('offers searching where it works, best first', async () => {
+    const health = (id: SourceHealth['id'], ok: boolean): HealthSource => ({
+      health: async () => ({ id, label: id, ok, detail: '', incognito: 'unknown' }),
+    });
+    const { party, sources } = setup(undefined, [health('tidal-search', true), health('roon', true)]);
+    await sources.refresh();
+    expect(party.searchSources()).toEqual(['roon', 'tidal', 'youtube']);
+
+    const off = setup(undefined, [health('tidal-search', false)]);
+    await off.sources.refresh();
+    expect(off.party.searchSources()).toEqual(['youtube']);
   });
 
   it('stops the previous adapter when switching players', async () => {

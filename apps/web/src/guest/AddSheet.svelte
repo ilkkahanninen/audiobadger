@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { extractLink, guessProvider, type CollectionView, type SearchResultView } from '@badger/shared';
+  import { extractLink, guessProvider, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
   import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
   import Icon from '../lib/Icon.svelte';
@@ -10,16 +10,18 @@
     open = $bindable(false),
     maxQueued,
     maxUploadMb,
-    canSearch,
+    sources,
     onAdded,
   }: {
     open: boolean;
     maxQueued: number;
     maxUploadMb: number;
-    /** Words can be searched for; otherwise only links work. */
-    canSearch: boolean;
+    /** Where words can be searched for, best first; with none, only links work. */
+    sources: SearchSource[];
     onAdded: (message: string) => void;
   } = $props();
+
+  const SOURCE_KEY = 'badger:searchSource';
 
   let dialog: HTMLDialogElement;
   let fileInput = $state<HTMLInputElement>();
@@ -31,24 +33,38 @@
   let collection = $state<CollectionView | null>(null);
   /** Picked songs are being added. */
   let picking = $state(false);
-  /** The last search: its words and what it found. */
-  let search = $state<{ query: string; results: SearchResultView[] } | null>(null);
-  /** The link of the search result being added. */
+  /** Each tab's last search: its words and what it found. */
+  let searches = $state<Partial<Record<SearchSource, { query: string; results: SearchResultView[] }>>>({});
+  /** The key of the search result being added. */
   let addingResult = $state<string | null>(null);
+  /** The tab the guest picked last time, used while it's available. */
+  let chosen = $state(localStorage.getItem(SOURCE_KEY));
+  /** Only the latest search's end clears "Searching…" and shows its error. */
+  let searchSeq = 0;
 
+  const canSearch = $derived(sources.length > 0);
+  const source = $derived<SearchSource>(sources.find((s) => s === chosen) ?? sources[0] ?? 'youtube');
+  const search = $derived(searches[source] ?? null);
+  const names = $derived(listNames(sources));
   const locked = $derived(!!busy || picking || !!addingResult);
   const typed = $derived(link.trim());
   const isLink = $derived(!!typed && (!canSearch || !!extractLink(typed)));
   const provider = $derived(isLink ? guessProvider(typed) : null);
   /** Results stay shown while the next words are typed, not once it's a link or cleared. */
-  const showResults = $derived(!!search && !!typed && !isLink);
+  const showResults = $derived(Object.keys(searches).length > 0 && !!typed && !isLink);
+
+  /** "Roon, TIDAL or YouTube". */
+  function listNames(list: SearchSource[]): string {
+    const all = list.map((s) => SOURCE_NAMES[s]);
+    return all.length > 1 ? `${all.slice(0, -1).join(', ')} or ${all.at(-1)}` : (all[0] ?? '');
+  }
 
   $effect(() => {
     if (open && !dialog.open) {
       dialog.showModal();
       error = null;
       collection = null;
-      search = null;
+      searches = {};
     } else if (!open && dialog.open) {
       dialog.close();
     }
@@ -61,7 +77,7 @@
   function finish(message: string) {
     link = '';
     collection = null;
-    search = null;
+    searches = {};
     open = false;
     onAdded(message);
   }
@@ -72,25 +88,40 @@
     else void runSearch();
   }
 
-  async function runSearch() {
+  async function runSearch(where = source) {
+    const seq = ++searchSeq;
     busy = 'search';
     error = null;
     try {
       const query = typed;
-      const { results } = await api.get<{ results: SearchResultView[] }>(`/api/search?q=${encodeURIComponent(query)}`);
-      search = { query, results };
+      const params = new URLSearchParams({ q: query, source: where });
+      const { results } = await api.get<{ results: SearchResultView[] }>(`/api/search?${params}`);
+      // Kept even if the guest switched tabs meanwhile: it shows when they switch back.
+      searches[where] = { query, results };
     } catch (err) {
-      error = (err as Error).message;
+      if (seq === searchSeq) error = (err as Error).message;
     } finally {
-      busy = null;
+      if (seq === searchSeq) busy = null;
     }
   }
 
+  /** Another tab: shows what it found for these words, or searches it for them. */
+  function pickSource(next: SearchSource) {
+    chosen = next;
+    localStorage.setItem(SOURCE_KEY, next);
+    error = null;
+    if (searches[next]?.query !== typed) void runSearch(next);
+  }
+
   async function addResult(result: SearchResultView) {
-    addingResult = result.link;
+    addingResult = result.key;
     error = null;
     try {
-      done(await api.post<AddResponse>('/api/queue', { link: result.link }));
+      // Songs found on Roon have no link: Roon finds them again by title and artist.
+      const res = result.roon
+        ? await api.post<AddResponse>('/api/queue/roon', result.roon)
+        : await api.post<AddResponse>('/api/queue', { link: result.link });
+      done(res);
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -175,9 +206,9 @@
           {#if provider}
             {provider === 'web' ? 'We’ll try to find the audio on that page.' : `${SOURCE_NAMES[provider]} link`}
           {:else if typed}
-            Searches YouTube.
+            Searches {SOURCE_NAMES[source]}.
           {:else if canSearch}
-            Search YouTube, or paste a link to a song, album or playlist from Spotify, TIDAL, YouTube,
+            Search {names}, or paste a link to a song, album or playlist from Spotify, TIDAL, YouTube,
             SoundCloud, Bandcamp and most music sites.
           {:else}
             A song, album or playlist from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp and most music sites.
@@ -198,14 +229,37 @@
 
       {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-      {#if showResults && search}
-        <SearchResults
-          results={search.results}
-          query={search.query}
-          adding={addingResult}
-          stale={busy === 'search'}
-          onPick={addResult}
-        />
+      {#if showResults}
+        {#if sources.length > 1}
+          <div class="sources" role="group" aria-label="Search in">
+            {#each sources as s (s)}
+              <button
+                type="button"
+                class="btn btn-small"
+                class:on={s === source}
+                aria-pressed={s === source}
+                disabled={!!addingResult}
+                onclick={() => s !== source && pickSource(s)}
+              >
+                {SOURCE_NAMES[s]}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if search}
+          <SearchResults
+            results={search.results}
+            query={search.query}
+            heading={sources.length > 1 ? null : `Songs on ${SOURCE_NAMES[source]}`}
+            adding={addingResult}
+            stale={busy === 'search'}
+            onPick={addResult}
+          />
+        {:else if busy === 'search'}
+          <p class="searching" role="status">Searching {SOURCE_NAMES[source]}…</p>
+        {:else}
+          <div class="spacer"></div>
+        {/if}
       {:else}
         <div class="or" aria-hidden="true"><span>or</span></div>
 
@@ -315,6 +369,31 @@
     flex: 1;
     height: 1px;
     background: var(--line);
+  }
+  .sources {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: -0.25rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sources .btn {
+    flex: none;
+    min-height: 2rem;
+    padding: 0 0.875rem;
+  }
+  .sources .btn.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .searching {
+    flex: 1;
+    padding: 1rem 0;
+    color: var(--text-2);
+    text-align: center;
+  }
+  .spacer {
+    flex: 1;
   }
   .upload {
     cursor: pointer;

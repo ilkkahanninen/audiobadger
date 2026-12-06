@@ -7,6 +7,7 @@
   let {
     results,
     query,
+    heading = null,
     adding,
     stale = false,
     onPick,
@@ -14,7 +15,9 @@
     results: SearchResultView[];
     /** The words searched for. */
     query: string;
-    /** The link of the song being added, if any. */
+    /** Above the results, like "Songs on YouTube"; none when tabs show where they're from. */
+    heading?: string | null;
+    /** The key of the song being added, if any. */
     adding: string | null;
     /** A new search is under way; these results are about to be replaced. */
     stale?: boolean;
@@ -34,24 +37,24 @@
   {#if results.length === 0}
     <p class="empty">Nothing found for “{query}”. Try other words, or paste a link.</p>
   {:else}
-    <p class="eyebrow">Songs on YouTube</p>
+    {#if heading}<p class="eyebrow">{heading}</p>{/if}
     <ol aria-label="Search results">
-      {#each results as r (r.link)}
+      {#each results as r (r.key)}
         {@const pickable = !r.problem && !adding && !stale && r.inQueue !== 'playing' && r.inQueue !== 'yours'}
         <TrackRow
           title={r.title}
           artist={r.artist}
           artworkUrl={r.artworkUrl}
-          durationMs={r.durationMs}
+          durationMs={r.durationMs ?? undefined /* Roon doesn't say: no column rather than –:–– */}
           note={note(r)}
-          pending={!!r.problem || r.inQueue === 'playing' || r.inQueue === 'yours' || (!!adding && adding !== r.link)}
+          pending={!!r.problem || r.inQueue === 'playing' || r.inQueue === 'yours' || (!!adding && adding !== r.key)}
           popup={false}
           label="Add {r.title}"
           onclick={pickable ? () => onPick(r) : undefined}
         >
           {#snippet actions()}
             <span class="add" aria-hidden="true">
-              {#if adding === r.link}
+              {#if adding === r.key}
                 <span class="spinner"></span>
               {:else if r.inQueue === 'waiting'}
                 <Icon name="up" size={18} />

@@ -9,6 +9,8 @@ declare module 'node-roon-api' {
       services: {
         RoonApiTransport: import('node-roon-api-transport').Service;
         RoonApiBrowse: import('node-roon-api-browse').Service;
+        /** Optional: present when the Core provides it. */
+        RoonApiImage?: import('node-roon-api-image').Service;
       };
     }
     interface Options {
@@ -96,6 +98,7 @@ declare module 'node-roon-api-browse' {
       title: string;
       subtitle?: string | null;
       item_key?: string;
+      image_key?: string | null;
       hint?: 'action' | 'action_list' | 'list' | 'header' | null;
       input_prompt?: { prompt: string; action: string };
     }
@@ -129,4 +132,18 @@ declare module 'node-roon-api-browse' {
   }
   class RoonApiBrowse {}
   export = RoonApiBrowse;
+}
+
+declare module 'node-roon-api-image' {
+  namespace RoonApiImage {
+    interface Service {
+      get_image(
+        image_key: string,
+        opts: { scale: 'fit' | 'fill' | 'stretch'; width: number; height: number; format?: 'image/jpeg' | 'image/png' },
+        cb: (err: string | false, contentType: string, image: Buffer) => void,
+      ): void;
+    }
+  }
+  class RoonApiImage {}
+  export = RoonApiImage;
 }

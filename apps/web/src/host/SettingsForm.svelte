@@ -155,6 +155,47 @@
   </fieldset>
 
   <fieldset>
+    <legend>TIDAL search</legend>
+    <p class="help">
+      Lets guests search TIDAL. Create a free app at
+      <a href="https://developer.tidal.com/dashboard" target="_blank" rel="noreferrer">developer.tidal.com</a>
+      and paste its client ID and secret here. The songs play like pasted TIDAL links: through Roon, in the TIDAL
+      app, or from YouTube. Without a country, this Mac’s region is used; Music sources shows which.
+    </p>
+    <label class="row">
+      <span>Client ID</span>
+      <input
+        type="text"
+        bind:value={draft.tidalClientId}
+        maxlength="100"
+        placeholder="Not set"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+    </label>
+    <label class="row">
+      <span>Client secret</span>
+      <input type="password" bind:value={draft.tidalClientSecret} maxlength="200" placeholder="Not set" autocomplete="off" />
+    </label>
+    <label class="row">
+      <span>Country <small>whose catalog to search</small></span>
+      <input
+        type="text"
+        class="country"
+        bind:value={draft.tidalCountry}
+        maxlength="2"
+        pattern="[A-Za-z]{2}"
+        title="A two-letter country code, like FI or US"
+        placeholder="Auto"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+      />
+    </label>
+  </fieldset>
+
+  <fieldset>
     <legend>Skipping</legend>
     <label class="row">
       <span>Skip votes needed, at least</span>
@@ -213,7 +254,8 @@
     <legend>Roon</legend>
     <p class="help">
       Play the music in a Roon zone instead of on this Mac. Spotify and TIDAL links play the same song from Roon’s
-      library or a service linked to Roon, like TIDAL. The Spotify and TIDAL apps aren’t used meanwhile.
+      library or a service linked to Roon, like TIDAL. The Spotify and TIDAL apps aren’t used meanwhile. Guests can
+      also search Roon.
     </p>
     <label class="row">
       <span>Play through Roon</span>
@@ -329,6 +371,9 @@
   .row:last-child {
     border-bottom: 0;
   }
+  .help a {
+    color: var(--text);
+  }
   .help {
     max-width: 38rem;
     margin-bottom: 0.25rem;
@@ -353,8 +398,14 @@
     color: var(--text-3);
     font-size: 0.8125rem;
   }
-  .row input[type='text'] {
+  .row input[type='text'],
+  .row input[type='password'] {
     max-width: 18rem;
+  }
+  .row input.country {
+    flex: none;
+    width: 5rem;
+    text-transform: uppercase;
   }
   .row input[type='number'] {
     flex: none;

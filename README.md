@@ -4,8 +4,11 @@ A party jukebox that runs on your laptop. Guests open a web page on their phones
 add songs and vote on what plays next. The music comes out of the laptop, or a Roon zone.
 
 - **Adding songs:** guests can add
-  - songs they search for: typing a song or artist instead of a link searches YouTube, and
-    tapping a result adds it. A song that's already waiting is marked, and tapping it votes for it.
+  - songs they search for: typing a song or artist instead of a link searches, with a tab for
+    each place to search: Roon (while songs play through Roon), TIDAL (with a TIDAL developer
+    app's keys, see [TIDAL search](#tidal-search)) and YouTube. The first available one is
+    searched, and the phone remembers the tab picked last. Tapping a result adds it. A song
+    that's already waiting is marked, and tapping it votes for it.
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
     [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
   - direct links to audio files
@@ -44,6 +47,7 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
 - Homebrew packages: `brew install mpv ffmpeg yt-dlp`
 - Optional: the Spotify desktop app, logged in (a free account works, with ads)
 - Optional: the TIDAL desktop app, logged in to an account with a subscription
+- Optional: a free TIDAL developer app, for searching TIDAL
 - Optional: a Roon Core on the same network
 
 ## Running
@@ -104,6 +108,8 @@ screen. It shows only what guests can already see, plus the Wi-Fi details if you
 | TIDAL | The host's **TIDAL desktop app**, remote-controlled | No: TIDAL has no private mode |
 | Spotify | The host's **Spotify desktop app**, remote-controlled | Only in a Spotify Private session |
 | Any, while Roon is on | **Roon**, in the chosen zone (see below) | No: plays appear in Roon's history and the linked TIDAL or Qobuz account's |
+| A song found by searching Roon | **Roon**; from YouTube if Roon is off by its turn | As above |
+| A song found by searching TIDAL | Like a pasted TIDAL link | As above |
 
 ### Spotify
 
@@ -133,6 +139,21 @@ AudioBadger drives TIDAL through its UI, so a TIDAL app update can break it. Eve
 depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
 TIDAL can't play a track, it's played from YouTube instead (this can be turned off in Settings).
 
+### TIDAL search
+
+Guests can search TIDAL's catalog with the keys of a TIDAL developer app. It's free, and nobody
+logs in with it. You don't need the TIDAL app or Roon for searching, only to play the songs.
+
+1. Log in at [developer.tidal.com](https://developer.tidal.com/dashboard) with a TIDAL account and
+   create an app. Any name works.
+2. Copy its **Client ID** and **Client secret** into Settings → TIDAL search, and save.
+3. Optionally, set the **country** whose catalog is searched (like `FI`). Without one, the Mac's
+   region is used. The TIDAL search card under Music sources shows which country is used, or what
+   went wrong.
+
+A song found this way is added like a pasted TIDAL link: it plays through Roon, in the TIDAL app,
+or from YouTube. The keys are kept in the database and shown only on the host page.
+
 ### Roon
 
 1. In Settings, turn on **Play through Roon** and save. AudioBadger looks for the Roon Core on the
@@ -151,6 +172,11 @@ While Roon is on, every song plays in the zone:
   ("Getting it ready…") while it's searched for again a few times, for about 10 seconds. Only then
   is it played from YouTube instead (if that's on in Settings). The server's log lists what Roon
   returned for songs it didn't find.
+- **Songs found by searching Roon** (the Roon tab, while Roon is on) play through Roon. Roon's
+  search gives no link or id, so a song is found again by its title and artist when it's added
+  and when it plays. If Roon is off by then, or doesn't find it, it's played from YouTube instead
+  (if that's on in Settings). Roon doesn't say how long its songs are, so the longest-song limit
+  doesn't apply to them.
 - **Uploads and YouTube songs** are copied into an "AudioBadger" folder in Roon's folder as soon as
   they're queued, with clean tags, on one album called "AudioBadger". Roon adds them to its library
   within seconds. They stay there, and a song added again at a later party is reused. Without

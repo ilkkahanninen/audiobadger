@@ -10,6 +10,7 @@ import type {
   NowPlayingView,
   PartyStateView,
   QueueItemView,
+  SearchSource,
   Settings,
   UserRole,
   UserView,
@@ -89,6 +90,16 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     else this.online.set(userId, n);
     this.store.touchUser(userId);
     this.emit('changed');
+  }
+
+  /** Where guests can search now, best first: Roon (while it plays songs), TIDAL (with developer keys), YouTube. */
+  searchSources(): SearchSource[] {
+    const available: Record<SearchSource, boolean> = {
+      roon: this.sources.isOk('roon'),
+      tidal: this.sources.isOk('tidal-search'),
+      youtube: this.sources.isOk('ytdlp'),
+    };
+    return (['roon', 'tidal', 'youtube'] as const).filter((s) => available[s]);
   }
 
   activeUserCount(): number {
@@ -233,9 +244,10 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       myFailed: user
         ? this.store.failedItemsForUser(user.id, Date.now() - RECENT_FAILED_MS).map((i) => view(i, new Set()))
         : [],
-      recent: base.recent.map((i) => ({ ...view(i, new Set()), addable: i.url !== null || i.filePath !== null })),
+      // A song from Roon is added again by its title and artist; others need their link or file.
+      recent: base.recent.map((i) => ({ ...view(i, new Set()), addable: i.url !== null || i.filePath !== null || i.sourceKind === 'roon' })),
       limits: { maxQueuedPerUser: s.maxQueuedPerUser, maxUploadMb: s.maxUploadMb, maxDurationMin: s.maxDurationMin },
-      canSearch: this.sources.isOk('ytdlp'),
+      searchSources: this.searchSources(),
       serverTime: Date.now(),
     };
   }

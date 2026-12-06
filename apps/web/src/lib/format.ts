@@ -10,6 +10,7 @@ export function clock(ms: number | null | undefined): string {
 export const SOURCE_NAMES: Record<string, string> = {
   spotify: 'Spotify',
   tidal: 'TIDAL',
+  roon: 'Roon',
   ytdlp: 'Web',
   direct: 'File link',
   upload: 'Upload',

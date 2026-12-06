@@ -3,16 +3,17 @@ import { EventEmitter } from 'node:events';
 import { constants, existsSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import { parseLink, type CollectionView, type SearchResultView, type Settings, type SourceKind } from '@badger/shared';
+import { parseLink, type CollectionView, type SearchResultView, type SearchSource, type Settings, type SourceKind } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
-import { YtDlpError, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
+import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
 import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
 import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
+import { normalize } from '../roon/match.ts';
 import type { SourceMonitor } from '../sources.ts';
 
 /** An error whose message is safe and useful to show to the guest. */
@@ -38,11 +39,47 @@ export interface Listed {
   collection: CollectionView;
 }
 
+/** Songs that play "as they are": in the Spotify or TIDAL app, or through Roon. */
+export type NativeKind = 'spotify' | 'tidal' | 'roon';
+const NATIVE_NAMES: Record<NativeKind, string> = { spotify: 'Spotify', tidal: 'TIDAL', roon: 'Roon' };
+
 /**
- * Whether a Spotify/TIDAL song can play as it is (in its app, or through Roon), or else why not.
- * Songs that can't are matched on YouTube instead.
+ * Whether a Spotify/TIDAL/Roon song can play as it is (in its app, or through Roon), or else why
+ * not. Songs that can't are matched on YouTube instead.
  */
-export type NativeCheck = (provider: 'spotify' | 'tidal', meta: TrackMetadata) => Promise<true | string>;
+export type NativeCheck = (kind: NativeKind, meta: TrackMetadata) => Promise<true | string>;
+
+/** A song a search found, before it's matched against the queue. */
+export interface FoundSong {
+  /** The song's sourceRef once added, so a song already in the queue can be marked. */
+  sourceRef: string;
+  link: string | null;
+  roon: { title: string; artist: string; imageKey: string | null } | null;
+  title: string;
+  artist: string | null;
+  artworkUrl: string | null;
+  durationMs: number | null;
+}
+
+/** Searches besides YouTube's, available while they're set up. */
+export interface Searchers {
+  roon?: (query: string) => Promise<FoundSong[]>;
+  tidal?: (query: string) => Promise<FoundSong[]>;
+}
+
+export interface QueueServiceOptions {
+  nativeCheck?: NativeCheck | null;
+  /** Pauses between checks of a song that can't play as it is yet. */
+  nativeRetryMs?: readonly number[];
+  searchers?: Searchers;
+}
+
+const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube' };
+
+/** A Roon song is the same song when its title and artists are. */
+export function roonSourceRef(title: string, artist: string | null): string {
+  return `roon:${normalize(artist ?? '')}|${normalize(title)}`;
+}
 
 /** How many songs a search shows, and how long the same search is answered from memory. */
 const SEARCH_RESULTS = 12;
@@ -67,8 +104,11 @@ interface Logger {
 export class QueueService extends EventEmitter<{ changed: [] }> {
   private readonly downloads = new Semaphore(2);
   private readonly searches = new Semaphore(2);
-  private readonly searchCache = new Map<string, { at: number; results: YtSearchResult[] }>();
+  private readonly searchCache = new Map<string, { at: number; results: FoundSong[] }>();
   private readonly inFlight = new Set<number>();
+  private readonly nativeCheck: NativeCheck | null;
+  private readonly nativeRetryMs: readonly number[];
+  private readonly searchers: Searchers;
 
   constructor(
     private readonly store: Store,
@@ -76,10 +116,12 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     private readonly ytdlp: YtDlp,
     private readonly sources: SourceMonitor,
     private readonly log: Logger,
-    private readonly nativeCheck: NativeCheck | null = null,
-    private readonly nativeRetryMs: readonly number[] = NATIVE_RETRY_MS,
+    options: QueueServiceOptions = {},
   ) {
     super();
+    this.nativeCheck = options.nativeCheck ?? null;
+    this.nativeRetryMs = options.nativeRetryMs ?? NATIVE_RETRY_MS;
+    this.searchers = options.searchers ?? {};
   }
 
   /** Resumes downloads interrupted by a restart. */
@@ -159,31 +201,26 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
    * Songs on YouTube matching the words, each to add through its link. A guest's phone often
    * repeats a search (going back, a second guest), so results are kept for a while.
    */
-  async search(user: User, query: string): Promise<SearchResultView[]> {
+  async search(user: User, query: string, source: SearchSource = 'youtube'): Promise<SearchResultView[]> {
     const words = query.trim().replace(/\s+/g, ' ');
     if (!words) throw new UserError('Type what to search for.');
-    const key = words.toLowerCase();
+    const key = `${source}:${words.toLowerCase()}`;
     let results = this.searchCache.get(key);
     if (!results || Date.now() - results.at > SEARCH_CACHE_MS) {
-      try {
-        results = { at: Date.now(), results: await this.searches.use(() => this.ytdlp.search(words, SEARCH_RESULTS)) };
-      } catch (err) {
-        if (!(err instanceof YtDlpError)) throw err;
-        this.log.warn({ err: err.message }, 'search failed');
-        throw new UserError('Searching isn’t working right now. Paste a link instead.');
-      }
+      results = { at: Date.now(), results: await this.searches.use(() => this.find(source, words)) };
       this.searchCache.delete(key);
       this.searchCache.set(key, results);
       if (this.searchCache.size > SEARCH_CACHE_SIZE) this.searchCache.delete(this.searchCache.keys().next().value!);
     }
     const settings = this.store.getSettings();
     return results.results.map((r) => {
-      const queued = this.store.findActiveBySourceRef(`Youtube:${r.id}`);
+      const queued = this.store.findActiveBySourceRef(r.sourceRef);
       return {
-        link: r.url,
+        key: r.sourceRef,
+        link: r.link,
+        roon: r.roon,
         title: r.title,
-        // Auto-generated channels of an artist's music are called "Artist - Topic".
-        artist: r.channel?.replace(/ - Topic$/, '') ?? null,
+        artist: r.artist,
         artworkUrl: r.artworkUrl,
         durationMs: r.durationMs,
         problem: tooLong(r.durationMs, settings),
@@ -192,11 +229,56 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     });
   }
 
+  /** One source's results, each song once. */
+  private async find(source: SearchSource, words: string): Promise<FoundSong[]> {
+    let found: FoundSong[];
+    try {
+      if (source === 'youtube') {
+        found = (await this.ytdlp.search(words, SEARCH_RESULTS)).map((r) => ({
+          sourceRef: `Youtube:${r.id}`,
+          link: r.url,
+          roon: null,
+          title: r.title,
+          // Auto-generated channels of an artist's music are called "Artist - Topic".
+          artist: r.channel?.replace(/ - Topic$/, '') ?? null,
+          artworkUrl: r.artworkUrl,
+          durationMs: r.durationMs,
+        }));
+      } else {
+        const searcher = this.searchers[source];
+        if (!searcher) throw new UserError(`Searching ${SEARCH_NAMES[source]} isn’t available right now.`);
+        found = await searcher(words);
+      }
+    } catch (err) {
+      if (err instanceof UserError) throw err;
+      this.log.warn({ source, err: (err as Error).message }, 'search failed');
+      throw new UserError(
+        source === 'youtube'
+          ? 'Searching isn’t working right now. Paste a link instead.'
+          : `Searching ${SEARCH_NAMES[source]} isn’t working right now. Try another tab, or paste a link.`,
+      );
+    }
+    const seen = new Set<string>();
+    return found.filter((r) => !seen.has(r.sourceRef) && seen.add(r.sourceRef));
+  }
+
+  /** Adds a song found by searching Roon: it plays through Roon, found again by its title and artist. */
+  async addRoonTrack(user: User, song: { title: string; artist: string | null; artworkUrl: string | null }): Promise<AddResult> {
+    const settings = this.store.getSettings();
+    this.assertQuota(user, settings);
+    const sourceRef = roonSourceRef(song.title, song.artist);
+    const dup = this.handleDuplicate(user, sourceRef);
+    if (dup) return dup;
+    const meta = { title: song.title, artist: song.artist || null, artworkUrl: song.artworkUrl, durationMs: null };
+    return this.addNative(user, 'roon', { sourceRef, url: null, playRef: sourceRef }, meta, settings);
+  }
+
   /** Adds a song that's done to the queue again, as the user's pick. */
   async addAgain(user: User, itemId: number): Promise<AddResult> {
     const item = this.store.getItem(itemId);
     if (!item || !FINISHED.includes(item.status)) throw new UserError('That song isn’t in the history anymore.', 404);
     if (item.url) return this.addLink(user, item.url);
+    if (item.sourceKind === 'roon') return this.addRoonTrack(user, { title: item.title, artist: item.artist, artworkUrl: item.artworkUrl });
 
     // An upload: a copy of its file, while that's kept. The same sourceRef makes it the same song.
     const settings = this.store.getSettings();
@@ -275,25 +357,37 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     const meta = provider === 'spotify' ? await spotifyMetadata(trackId) : await tidalMetadata(trackId);
     if (!meta) throw new UserError(`Could not find that song on ${provider === 'spotify' ? 'Spotify' : 'TIDAL'}.`);
     this.assertDuration(meta.durationMs, settings);
+    return this.addNative(user, provider, { sourceRef, url, playRef: trackId }, meta, settings);
+  }
 
-    let check = await this.checkNative(provider, meta);
+  /**
+   * Adds a Spotify/TIDAL/Roon song: ready if it can play as it is, otherwise it waits while that's
+   * checked again, then is found on YouTube (see recheckNative).
+   */
+  private async addNative(
+    user: User,
+    kind: NativeKind,
+    ids: { sourceRef: string; url: string | null; playRef: string },
+    meta: TrackMetadata,
+    settings: Settings,
+  ): Promise<AddResult> {
+    let check = await this.checkNative(kind, meta);
     if (check !== true && !settings.youtubeFallback) {
       // Without YouTube there's nothing to wait for in the background: ask again right away.
       for (const pause of this.nativeRetryMs) {
         await sleep(pause);
-        if ((check = await this.checkNative(provider, meta)) === true) break;
+        if ((check = await this.checkNative(kind, meta)) === true) break;
       }
       if (check !== true) throw new UserError(check);
     }
     const native = check === true;
-    // A song that can't play as it is waits while it's checked again; see recheckNative.
     const base: NewQueueItem = {
       userId: user.id,
-      sourceKind: provider,
-      sourceRef,
-      url,
-      playKind: provider,
-      playRef: trackId,
+      sourceKind: kind,
+      sourceRef: ids.sourceRef,
+      url: ids.url,
+      playKind: kind,
+      playRef: ids.playRef,
       filePath: null,
       title: meta.title,
       artist: meta.artist,
@@ -433,7 +527,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
    */
   handlePlayFailure(item: QueueItem, error: Error): void {
     const settings = this.store.getSettings();
-    if ((item.playKind === 'tidal' || item.playKind === 'spotify') && !item.fallback && settings.youtubeFallback) {
+    if ((item.playKind === 'tidal' || item.playKind === 'spotify' || item.playKind === 'roon') && !item.fallback && settings.youtubeFallback) {
       this.log.warn({ itemId: item.id, err: error.message }, 'native playback failed, falling back to YouTube');
       const updated = this.store.updateItem(item.id, {
         status: 'pending',
@@ -451,22 +545,23 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
 
   // ---------- background jobs ----------
 
-  private checkNative(provider: 'spotify' | 'tidal', meta: TrackMetadata): Promise<true | string> {
+  private checkNative(kind: NativeKind, meta: TrackMetadata): Promise<true | string> {
     return this.nativeCheck
-      ? this.nativeCheck(provider, meta)
-      : Promise.resolve(this.sources.isOk(provider) || `${provider === 'spotify' ? 'Spotify' : 'TIDAL'} playback isn't available right now.`);
+      ? this.nativeCheck(kind, meta)
+      : Promise.resolve(this.sources.isOk(kind) || `${NATIVE_NAMES[kind]} playback isn't available right now.`);
   }
 
   /**
-   * A Spotify/TIDAL song that couldn't play as it is when added: asks again a few times, then
-   * finds it on YouTube instead. Returns true when there's nothing left to prepare.
+   * A Spotify/TIDAL/Roon song that couldn't play as it is when added: asks again a few times,
+   * then finds it on YouTube instead. Returns true when there's nothing left to prepare.
    */
   private async recheckNative(itemId: number): Promise<boolean> {
     const item = this.store.getItem(itemId);
-    if (!item || item.status !== 'pending' || item.fallback || (item.sourceKind !== 'spotify' && item.sourceKind !== 'tidal')) {
+    const kinds: readonly SourceKind[] = ['spotify', 'tidal', 'roon'];
+    if (!item || item.status !== 'pending' || item.fallback || !kinds.includes(item.sourceKind)) {
       return false;
     }
-    const provider = item.sourceKind;
+    const provider = item.sourceKind as NativeKind;
     const meta = { title: item.title, artist: item.artist, artworkUrl: item.artworkUrl, durationMs: item.durationMs };
     const stillWaiting = () => this.store.getItem(itemId)?.status === 'pending';
     let check: true | string = 'Not checked yet.';

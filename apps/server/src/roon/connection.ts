@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
 import RoonApi from 'node-roon-api';
 import RoonApiBrowse from 'node-roon-api-browse';
+import RoonApiImage from 'node-roon-api-image';
 import RoonApiTransport from 'node-roon-api-transport';
 import { stripMarkup, type RoonTrack } from './match.ts';
 
@@ -29,6 +30,8 @@ export interface RoonClient extends EventEmitter<{ changed: []; zone: [RoonZone]
   zones(): RoonZone[];
   zone(id: string): RoonZone | undefined;
   searchTracks(query: string, scope: RoonScope): Promise<RoonTrack[]>;
+  /** Artwork for a search result's `imageKey`, about 300 px; null if the Core has none. */
+  image(key: string): Promise<{ contentType: string; data: Buffer } | null>;
   /** Searches, lets `choose` pick a track, and plays it now in the zone, replacing the zone's queue. */
   playTrack(zoneId: string, query: string, scope: RoonScope, choose: (tracks: RoonTrack[]) => RoonTrack | null): Promise<RoonTrack | null>;
   control(zoneId: string, control: 'play' | 'pause'): Promise<void>;
@@ -95,7 +98,8 @@ export class RoonConnection extends EventEmitter<{ changed: []; zone: [RoonZone]
         core_paired: (core) => this.onPaired(core),
         core_unpaired: (core) => this.onUnpaired(core),
       });
-      this.api.init_services({ required_services: [RoonApiTransport, RoonApiBrowse] });
+      // Images are optional, so a Core without them (or an older pairing) still works.
+      this.api.init_services({ required_services: [RoonApiTransport, RoonApiBrowse], optional_services: [RoonApiImage] });
     }
     this.log.info('Looking for Roon');
     this.api.start_discovery();
@@ -120,6 +124,16 @@ export class RoonConnection extends EventEmitter<{ changed: []; zone: [RoonZone]
 
   searchTracks(query: string, scope: RoonScope): Promise<RoonTrack[]> {
     return this.exclusive(async (browse) => (await this.findTracks(browse, query, scope, undefined)).map(toTrack));
+  }
+
+  image(key: string): Promise<{ contentType: string; data: Buffer } | null> {
+    const images = this.core?.services.RoonApiImage;
+    if (!images) return Promise.resolve(null);
+    return new Promise((resolve) =>
+      images.get_image(key, { scale: 'fit', width: 300, height: 300, format: 'image/jpeg' }, (err, contentType, data) =>
+        resolve(err ? null : { contentType, data }),
+      ),
+    );
   }
 
   playTrack(zoneId: string, query: string, scope: RoonScope, choose: (tracks: RoonTrack[]) => RoonTrack | null): Promise<RoonTrack | null> {
@@ -268,7 +282,7 @@ function call<T>(fn: (cb: (err: false | string, body: T) => void) => void): Prom
 }
 
 function toTrack(item: Item): RoonTrack {
-  return { title: item.title, subtitle: stripMarkup(item.subtitle ?? '') };
+  return { title: item.title, subtitle: stripMarkup(item.subtitle ?? ''), imageKey: item.image_key ?? null };
 }
 
 const seconds = (s: number | null | undefined) => (typeof s === 'number' ? s * 1000 : null);

@@ -56,3 +56,31 @@
   Accessibility permission.
 - `open -g -a /Applications/Spotify.app` starts it in the background. `play track` works right
   after it accepts commands.
+
+## Search APIs (2026-12-06)
+
+Guests' search covers YouTube (yt-dlp), and now Roon and TIDAL. What was tried:
+
+- **TIDAL, through the desktop app's login:** not possible. The app keeps its session in an
+  encrypted store, and its web pages are rendered in the browser. tidal.com's search pages answer
+  403 to scripts.
+- **TIDAL's official API** (v2, `openapi.tidal.com`) allows searching with a developer app's
+  client ID and secret (the client credentials flow: no user login). The OpenAPI spec is
+  `packages/api/bin/tidal-api-oas.json` in `tidal-music/tidal-sdk-web`.
+  - Token: `POST https://auth.tidal.com/v1/oauth2/token` with `grant_type=client_credentials`
+    and HTTP Basic auth.
+  - Search: `GET /v2/searchResults/{query}/relationships/tracks?countryCode=XX&include=tracks`.
+    The answer is JSON:API: `data` lists the track ids in order, and `included` holds the tracks.
+    Their `title`, `version` and `duration` (ISO 8601, like `PT4M8S`) are there, but not the
+    artists or covers.
+  - Artists and albums: `GET /v2/tracks?filter[id]=…&include=artists,albums`, then covers:
+    `GET /v2/albums?filter[id]=…&include=coverArt`. Each takes at most 20 ids, repeated as
+    separate `filter[id]` parameters. Covers come in several sizes, each with its width in `meta`.
+  - Playback isn't allowed this way, so found songs play like pasted TIDAL links.
+- **Spotify's Web API:** left out. Since February 2026 a developer app needs its owner to have
+  Premium, client-credentials access is being phased out, and search returns at most 10 results.
+- **Roon:** the browse API already used for playback searches the library and linked services
+  (`search` hierarchy, the "Tracks" list). Results have only a title, a subtitle (the artists) and
+  an `image_key`: no id, link or length. So a Roon song is added by its title and artist, and
+  searched for again when it's added and when it plays. Artwork comes from the image service
+  (`node-roon-api-image`), registered as optional so a Core without it still pairs.
