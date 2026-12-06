@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { QueueItemView } from '@badger/shared';
+  import type { NowPlayingView, QueueItemView } from '@badger/shared';
   import { api, type AddResponse } from '../lib/api';
   import Artwork from '../lib/Artwork.svelte';
   import { copyText } from '../lib/clipboard';
@@ -8,23 +8,27 @@
 
   /**
    * What can be done with a song from "Played earlier", as a bottom sheet like TIDAL's track
-   * menu: add it to the queue again, copy or open its link, and for co-hosts, remove it from the history.
+   * menu: add it to the queue again, copy or open its link, and for co-hosts, remove it from the
+   * history. For the song playing now, only its link.
    */
   let {
     item = $bindable(null),
-    cohost,
+    cohost = false,
+    linksOnly = false,
     onDone,
   }: {
     /** The song to show the menu for; null closes it. */
-    item: QueueItemView | null;
-    cohost: boolean;
+    item: QueueItemView | NowPlayingView | null;
+    cohost?: boolean;
+    /** Only copying and opening the link: for the song playing now. */
+    linksOnly?: boolean;
     /** A finished action, for a toast. */
     onDone: (message: string) => void;
   } = $props();
 
   let dialog: HTMLDialogElement;
   // The song stays shown while the sheet closes.
-  let song = $state<QueueItemView | null>(null);
+  let song = $state<QueueItemView | NowPlayingView | null>(null);
   let busy = $state<null | 'add' | 'remove'>(null);
   let confirmRemove = $state(false);
   let error = $state<string | null>(null);
@@ -101,21 +105,24 @@
           <h2 id="song-menu-title">{song.title}</h2>
           <p class="artist">{song.artist ?? 'Unknown artist'}</p>
           <p class="note">
-            {song.mine ? 'Your pick' : `${song.addedBy.nickname}’s pick`} · {sourceLabel(song.sourceKind, song.url)}
+            {'filler' in song && song.filler ? 'From earlier' : song.mine ? 'Your pick' : `${song.addedBy.nickname}’s pick`} ·
+            {sourceLabel(song.sourceKind, song.url)}
           </p>
         </div>
       </div>
 
       <ul class="actions">
-        <li>
-          <button disabled={!!busy || !song.addable} onclick={() => addAgain(song!)}>
-            <Icon name="plus" />
-            <span class="label">
-              {busy === 'add' ? 'Adding…' : 'Add to queue'}
-              {#if !song.addable}<small>Its file has been deleted since it played.</small>{/if}
-            </span>
-          </button>
-        </li>
+        {#if !linksOnly}
+          <li>
+            <button disabled={!!busy || !song.addable} onclick={() => addAgain(song!)}>
+              <Icon name="plus" />
+              <span class="label">
+                {busy === 'add' ? 'Adding…' : 'Add to queue'}
+                {#if !song.addable}<small>Its file has been deleted since it played.</small>{/if}
+              </span>
+            </button>
+          </li>
+        {/if}
         {#if song.url}
           <li>
             <button disabled={!!busy} onclick={() => copyLink(song!.url!)}>
@@ -126,11 +133,11 @@
           <li>
             <a href={song.url} target="_blank" rel="noopener noreferrer" onclick={() => (item = null)}>
               <Icon name="open" />
-              <span class="label">Go to link</span>
+              <span class="label">Open</span>
             </a>
           </li>
         {/if}
-        {#if cohost}
+        {#if cohost && !linksOnly}
           <li>
             <button class:danger={confirmRemove} disabled={!!busy} onclick={() => remove(song!)}>
               <Icon name="trash" />

@@ -3,11 +3,20 @@
   import { api } from '../lib/api';
   import Artwork from '../lib/Artwork.svelte';
   import { sourceLabel } from '../lib/format';
+  import Icon from '../lib/Icon.svelte';
   import Progress from '../lib/Progress.svelte';
+  import SongMenu from './SongMenu.svelte';
 
-  let { np, clockOffset, onError }: { np: NowPlayingView | null; clockOffset: number; onError: (msg: string) => void } =
+  let {
+    np,
+    clockOffset,
+    onError,
+    onNotify,
+  }: { np: NowPlayingView | null; clockOffset: number; onError: (msg: string) => void; onNotify: (msg: string) => void } =
     $props();
   let busy = $state(false);
+  /** The song whose link menu is open. */
+  let menuSong = $state<NowPlayingView | null>(null);
 
   async function skip(vote: boolean) {
     busy = true;
@@ -24,7 +33,14 @@
 <!-- Like TIDAL's mobile album page: a centered cover (the page draws the blurred artwork behind it). -->
 <section class="now" aria-labelledby="now-title">
   {#if np}
-    <p class="eyebrow">Now playing</p>
+    <div class="head">
+      <p class="eyebrow">Now playing</p>
+      {#if np.url}
+        <button class="btn-icon menu" aria-label="{np.title}: copy or open the link" onclick={() => (menuSong = np)}>
+          <Icon name="more" size={20} />
+        </button>
+      {/if}
+    </div>
     <div class="cover"><Artwork src={np.artworkUrl} size={288} fluid /></div>
     <div class="meta">
       <h1 id="now-title" class="title">{np.title}</h1>
@@ -68,6 +84,8 @@
   {/if}
 </section>
 
+<SongMenu bind:item={menuSong} linksOnly onDone={onNotify} />
+
 <style>
   .now {
     display: flex;
@@ -76,6 +94,21 @@
     gap: 1rem;
     padding: 1.25rem var(--edge) 1.5rem;
     text-align: center;
+  }
+  /* The eyebrow stays centered, with the menu button at the end of its row. */
+  .head {
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+  .head .eyebrow {
+    grid-column: 2;
+  }
+  .menu {
+    grid-column: 3;
+    justify-self: end;
+    margin: -0.75rem -0.5rem;
   }
   .cover {
     width: min(58vw, 15rem);

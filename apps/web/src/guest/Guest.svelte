@@ -61,7 +61,12 @@
   {/if}
 
   <main>
-    <NowPlaying np={s.nowPlaying} clockOffset={live.clockOffset} onError={(m) => notify(m, true)} />
+    <NowPlaying
+      np={s.nowPlaying}
+      clockOffset={live.clockOffset}
+      onError={(m) => notify(m, true)}
+      onNotify={(m) => notify(m)}
+    />
     <Queue
       queue={s.queue}
       myFailed={s.myFailed}

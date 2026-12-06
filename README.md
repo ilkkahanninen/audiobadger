@@ -18,8 +18,9 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
     add, up to their limit. Each picked song is added like a link to it. The services list at
     most the first 100 songs of a Spotify playlist, 50 of a TIDAL playlist and 200 of others.
   - audio files uploaded from the phone
-  - a song from "Played earlier" again: tapping it also lets guests copy its link or open it in a new tab. An uploaded
-    song can be added again while its file is kept. "Played earlier" shows the latest 5 songs, and
+  - a song from "Played earlier" again: tapping it also lets guests copy its link or open it in a
+    new tab. The song playing now has the same link menu, behind "⋯". An uploaded song can be
+    added again while its file is kept. "Played earlier" shows the latest 5 songs, and
     the rest of the last 24 hours with "Show more". Older songs aren't listed, but can still play
     in quiet moments.
 - **Next song:** the song with the most upvotes plays next.
