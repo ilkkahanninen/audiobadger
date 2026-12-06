@@ -13,6 +13,8 @@ const TIMEOUT_MS = 15_000;
 const TOKEN_MARGIN_MS = 60_000;
 /** TIDAL looks up at most this many tracks or albums at a time. */
 const MAX_IDS = 20;
+/** The longest search TIDAL takes, in characters. */
+const MAX_QUERY = 256;
 /** Cover size to pick, in pixels: rows show artwork at up to about 160 px on 2× screens. */
 const COVER_SIZE = 320;
 
@@ -64,7 +66,8 @@ export class TidalApi {
 
   /** Songs matching the words, best first, with their artists and covers. */
   async search(query: string, limit = 12): Promise<TidalTrack[]> {
-    const found = await this.get(`/searchResults/${encodeURIComponent(query)}/relationships/tracks`, {
+    const found = await this.get('/searchResults', {
+      'filter[query]': query.slice(0, MAX_QUERY),
       countryCode: this.country,
       explicitFilter: 'INCLUDE',
       include: ['tracks'],
@@ -172,12 +175,17 @@ function resources(doc: Document): Map<string, Resource> {
 
 const related = (r: Resource | undefined, name: string) => list(r?.relationships?.[name]?.data);
 
-/** The tracks of a search, in its order: title (with its version), duration. */
+/**
+ * The tracks of a search, in its order: title (with its version), duration. The answer holds one
+ * `searchResults` resource, whose `tracks` relationship lists the ids in order; the tracks
+ * themselves are in `included`, in no particular order.
+ */
 export function parseSearchTracks(raw: unknown): { id: string; title: string; durationMs: number | null }[] {
   const doc = asDocument(raw);
   const all = resources(doc);
+  const results = list(doc.data as Resource[]).find((r) => r?.type === 'searchResults');
   const out: { id: string; title: string; durationMs: number | null }[] = [];
-  for (const ref of list(doc.data)) {
+  for (const ref of related(results, 'tracks')) {
     if (ref?.type !== 'tracks') continue;
     const attrs = all.get(`tracks:${ref.id}`)?.attributes;
     const title = str(attrs?.title);

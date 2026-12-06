@@ -69,10 +69,12 @@ Guests' search covers YouTube (yt-dlp), and now Roon and TIDAL. What was tried:
   `packages/api/bin/tidal-api-oas.json` in `tidal-music/tidal-sdk-web`.
   - Token: `POST https://auth.tidal.com/v1/oauth2/token` with `grant_type=client_credentials`
     and HTTP Basic auth.
-  - Search: `GET /v2/searchResults/{query}/relationships/tracks?countryCode=XX&include=tracks`.
-    The answer is JSON:API: `data` lists the track ids in order, and `included` holds the tracks.
-    Their `title`, `version` and `duration` (ISO 8601, like `PT4M8S`) are there, but not the
-    artists or covers.
+  - Search: `GET /v2/searchResults?filter[query]=…&countryCode=XX&include=tracks`. The answer
+    is JSON:API: `data` holds one `searchResults` resource, whose `tracks` relationship lists the
+    first 20 track ids in order, and `included` holds the tracks, in no particular order. Their
+    `title`, `version` and `duration` (ISO 8601, like `PT4M8S`) are there, but not the artists or
+    covers. `/v2/searchResults/{id}/relationships/tracks` takes the `searchResults` id (an opaque
+    string, not the query) and is for the next pages.
   - Artists and albums: `GET /v2/tracks?filter[id]=…&include=artists,albums`, then covers:
     `GET /v2/albums?filter[id]=…&include=coverArt`. Each takes at most 20 ids, repeated as
     separate `filter[id]` parameters. Covers come in several sizes, each with its width in `meta`.

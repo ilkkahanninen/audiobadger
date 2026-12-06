@@ -4,14 +4,26 @@ import { isoDurationMs, parseCovers, parseSearchTracks, parseTrackDetails, Tidal
 // Shaped like openapi.tidal.com/v2 responses (JSON:API), trimmed to the fields used.
 const SEARCH = {
   data: [
-    { id: '1', type: 'tracks' },
-    { id: '2', type: 'tracks' },
-    { id: '3', type: 'tracks' },
+    {
+      id: 'LE1YpuD9BXaIdBg2FXag',
+      type: 'searchResults',
+      attributes: { trackingId: 'x' },
+      relationships: {
+        tracks: {
+          data: [
+            { id: '1', type: 'tracks' },
+            { id: '2', type: 'tracks' },
+            { id: '3', type: 'tracks' },
+          ],
+        },
+      },
+    },
   ],
+  // Not in the search's order.
   included: [
-    { id: '1', type: 'tracks', attributes: { title: 'Get Lucky', version: 'Radio Edit', duration: 'PT4M8S' } },
-    { id: '2', type: 'tracks', attributes: { title: 'Get Lucky (Radio Edit)', version: 'Radio Edit', duration: 'PT1H2M3.5S' } },
     { id: '3', type: 'tracks', attributes: { title: '', duration: 'PT3M' } },
+    { id: '2', type: 'tracks', attributes: { title: 'Get Lucky (Radio Edit)', version: 'Radio Edit', duration: 'PT1H2M3.5S' } },
+    { id: '1', type: 'tracks', attributes: { title: 'Get Lucky', version: 'Radio Edit', duration: 'PT4M8S' } },
   ],
 };
 const TRACKS = {
@@ -65,7 +77,7 @@ function fakeTidal(overrides: { search?: () => Response; token?: () => Response 
       tokens++;
       return overrides.token?.() ?? json({ access_token: `token-${tokens}`, expires_in: 86400 });
     }
-    if (url.pathname.startsWith('/v2/searchResults/')) return overrides.search?.() ?? json(SEARCH);
+    if (url.pathname === '/v2/searchResults') return overrides.search?.() ?? json(SEARCH);
     if (url.pathname === '/v2/tracks') return json(TRACKS);
     if (url.pathname === '/v2/albums') return json(ALBUMS);
     return json({ errors: [{ detail: 'Not found' }] }, 404);
@@ -111,7 +123,8 @@ describe('TidalApi', () => {
       { id: '2', title: 'Get Lucky (Radio Edit)', artist: null, artworkUrl: null, durationMs: 3_723_500 },
     ]);
     const [, search, tracks, albums] = tidal.calls;
-    expect(search!.pathname).toBe('/v2/searchResults/get%20lucky/relationships/tracks');
+    expect(search!.pathname).toBe('/v2/searchResults');
+    expect(search!.searchParams.get('filter[query]')).toBe('get lucky');
     expect(search!.searchParams.get('countryCode')).toBe('FI');
     expect(tracks!.searchParams.getAll('filter[id]')).toEqual(['1', '2']);
     expect(tracks!.searchParams.getAll('include')).toEqual(['artists', 'albums']);
@@ -122,10 +135,10 @@ describe('TidalApi', () => {
   });
 
   it('uses the country from Settings, and finds nothing without more calls', async () => {
-    const tidal = fakeTidal({ search: () => json({ data: [] }) });
+    const tidal = fakeTidal({ search: () => json({ data: [{ id: 's', type: 'searchResults', relationships: { tracks: { data: [] } } }] }) });
     const api = new TidalApi(() => ({ ...keys, tidalCountry: 'US' }), tidal.fetchFn, 'FI');
     expect(await api.search('zzz')).toEqual([]);
-    expect(tidal.calls.map((u) => u.pathname)).toEqual(['/v1/oauth2/token', '/v2/searchResults/zzz/relationships/tracks']);
+    expect(tidal.calls.map((u) => u.pathname)).toEqual(['/v1/oauth2/token', '/v2/searchResults']);
     expect(tidal.calls[1]!.searchParams.get('countryCode')).toBe('US');
   });
 
