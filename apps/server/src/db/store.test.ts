@@ -3,10 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from './db.ts';
-import { Store } from './store.ts';
+import { NicknameTakenError, Store } from './store.ts';
 
 const OLD = '/Users/me/Library/Application Support/BadgerAudio';
 const NEW = '/Users/me/Library/Application Support/AudioBadger';
+
+describe('renaming a guest', () => {
+  it('allows a free name or a change of case, and refuses a name someone else has', () => {
+    const store = new Store(openDb(':memory:'));
+    const ann = store.createUser('ann', 'hash-ann');
+    store.createUser('Bob', 'hash-bob');
+    store.renameUser(ann.id, 'Ann');
+    expect(store.getUser(ann.id)?.nickname).toBe('Ann');
+    store.renameUser(ann.id, 'Annie');
+    expect(store.getUser(ann.id)?.nickname).toBe('Annie');
+    expect(() => store.renameUser(ann.id, 'bob')).toThrow(NicknameTakenError);
+    expect(store.getUser(ann.id)?.nickname).toBe('Annie');
+  });
+});
 
 describe('renaming from Badger Audio', () => {
   it('gives a party still named after the app the new name, and keeps other names', () => {

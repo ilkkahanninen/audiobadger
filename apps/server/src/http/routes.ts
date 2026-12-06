@@ -101,6 +101,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return party.forUser(party.buildBase(), user);
   });
 
+  // A guest changes their own name. A name someone else has is refused (409).
+  app.post('/api/me/name', async (req) => {
+    const user = requireUser(req, party);
+    const { nickname } = renameSchema.parse(req.body);
+    party.renameUser(user.id, nickname);
+    return { nickname };
+  });
+
   app.post('/api/queue', async (req) => {
     const user = requireUser(req, party);
     const { link } = addLinkSchema.parse(req.body);

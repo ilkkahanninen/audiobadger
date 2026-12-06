@@ -5,6 +5,7 @@
   import { Live } from '../lib/live.svelte';
   import AddSheet from './AddSheet.svelte';
   import Join from './Join.svelte';
+  import NameSheet from './NameSheet.svelte';
   import NowPlaying from './NowPlaying.svelte';
   import Queue from './Queue.svelte';
 
@@ -12,6 +13,7 @@
   $effect(() => live.start());
 
   let adding = $state(false);
+  let renaming = $state(false);
   let toast = $state<{ text: string; error: boolean } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -46,10 +48,11 @@
     <div class="brand">
       <span>{s.partyName}</span>
     </div>
-    <span class="me">
+    <button class="me" aria-label="{s.me.nickname}: change your name" onclick={() => (renaming = true)}>
       <span class="avatar" aria-hidden="true">{s.me.nickname.slice(0, 1).toUpperCase()}</span>
-      {s.me.nickname}{s.me.role === 'cohost' ? ' (co-host)' : ''}
-    </span>
+      <span class="name">{s.me.nickname}{s.me.role === 'cohost' ? ' (co-host)' : ''}</span>
+      <span class="pen" aria-hidden="true"><Icon name="edit" size={14} /></span>
+    </button>
   </header>
 
   {#if !live.connected}
@@ -91,6 +94,7 @@
     canSearch={s.canSearch}
     onAdded={(m) => notify(m)}
   />
+  <NameSheet bind:open={renaming} nickname={s.me.nickname} onDone={(m) => notify(m)} />
 {/if}
 
 <style>
@@ -132,12 +136,29 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
+    min-width: 0;
     padding: 0.25rem 0.75rem 0.25rem 0.25rem;
     border-radius: var(--pill);
     background: var(--glass);
     font-size: 0.8125rem;
     font-weight: 550;
     white-space: nowrap;
+    transition: background-color 120ms;
+  }
+  .me:hover {
+    background: rgb(255 255 255 / 0.14);
+  }
+  .me:active {
+    transform: scale(0.97);
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pen {
+    display: grid;
+    margin-left: -0.125rem;
+    color: var(--text-3);
   }
   .avatar {
     display: grid;

@@ -202,8 +202,9 @@ Core logic with tests:
   library stay there.
 - **Erase history** in Settings forgets the songs that played, were skipped or failed, as if the
   party just started, and deletes their files. Songs playing or waiting stay.
-- Guests are identified by a nickname and a cookie on their phone. The host can rename, ban,
-  or make guests co-hosts, who can skip and remove any song, and remove songs from the history.
+- Guests are identified by a nickname and a cookie on their phone. Guests can change their name by
+  tapping it at the top of the page. The host can rename, ban, or make guests co-hosts, who can
+  skip and remove any song, and remove songs from the history.
 
 ## License
 
