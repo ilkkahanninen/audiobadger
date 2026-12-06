@@ -14,7 +14,9 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
     most the first 100 songs of a Spotify playlist, 50 of a TIDAL playlist and 200 of others.
   - audio files uploaded from the phone
   - a song from "Played earlier" again: tapping it also lets guests copy its link. An uploaded
-    song can be added again while its file is kept.
+    song can be added again while its file is kept. "Played earlier" shows the latest 5 songs, and
+    the rest of the last 24 hours with "Show more". Older songs aren't listed, but can still play
+    in quiet moments.
 - **Next song:** the song with the most upvotes plays next.
   - On a tie, the song whose adder had a song play longest ago goes first. When nobody votes,
     this rotates fairly between guests.

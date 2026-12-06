@@ -30,6 +30,11 @@
   /** The song from "Played earlier" whose menu is open. */
   let menuSong = $state<QueueItemView | null>(null);
 
+  /** "Played earlier" shows the newest few; the rest of the last 24 hours when asked. */
+  const FEW = 5;
+  let showAll = $state(false);
+  const shown = $derived(showAll ? recent : recent.slice(0, FEW));
+
   // Optimistic vote state so taps feel instant; cleared when the server state arrives.
   let pendingVotes = $state<Record<number, boolean>>({});
   let confirmRemove = $state<number | null>(null);
@@ -161,7 +166,7 @@
   <details class="recent">
     <summary><h2>Played earlier</h2><span class="chevron" aria-hidden="true"></span></summary>
     <ol>
-      {#each recent as item (item.id)}
+      {#each shown as item (item.id)}
         <TrackRow
           compact
           title={item.title}
@@ -177,6 +182,11 @@
         </TrackRow>
       {/each}
     </ol>
+    {#if recent.length > FEW}
+      <button class="btn btn-quiet btn-small more-songs" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>
+        {showAll ? 'Show fewer' : 'Show more'}
+      </button>
+    {/if}
   </details>
 {/if}
 
@@ -262,6 +272,11 @@
   }
   .recent :global(.row) {
     opacity: 0.75;
+  }
+  /* Its text lines up with the rows' artwork. */
+  .more-songs {
+    margin-top: 0.5rem;
+    padding: 0 0.75rem;
   }
   .recent :global(.row:hover),
   .recent :global(.row:focus-within) {

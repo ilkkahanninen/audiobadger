@@ -490,11 +490,29 @@ describe('songs in the history', () => {
 
   it('shows which songs can be added again', () => {
     const { party, played } = setup();
-    played('alice', 'link', 1000, { url: 'https://example.com/a.mp3', filePath: null });
-    played('alice', 'kept', 2000, { url: null, filePath: '/tmp/kept.mp3' });
-    played('alice', 'gone', 3000, { url: null, filePath: null });
+    const now = Date.now();
+    played('alice', 'link', now - 3000, { url: 'https://example.com/a.mp3', filePath: null });
+    played('alice', 'kept', now - 2000, { url: null, filePath: '/tmp/kept.mp3' });
+    played('alice', 'gone', now - 1000, { url: null, filePath: null });
     const recent = party.forUser(party.buildBase(), null).recent;
     expect(Object.fromEntries(recent.map((i) => [i.title, i.addable]))).toEqual({ link: true, kept: true, gone: false });
+  });
+
+  it('lists every song of the last 24 hours, newest first', () => {
+    const { store, party, played } = setup();
+    const now = Date.now();
+    played('alice', 'yesterday', now - 25 * 60 * 60_000);
+    for (let i = 1; i <= 7; i++) played('bob', `song ${i}`, now - (8 - i) * 60_000);
+    const recent = party.forUser(party.buildBase(), null).recent;
+    expect(recent.map((i) => i.title)).toEqual(['song 7', 'song 6', 'song 5', 'song 4', 'song 3', 'song 2', 'song 1']);
+
+    // The older song is still kept: it's counted in the history and can play in quiet moments.
+    expect(store.countFinishedItems()).toBe(8);
+    const fillers = new FillerPicker(store, { canPlay: () => true, fileExists: () => true, random: () => 0 });
+    expect(fillers.pick()?.title).toBe('yesterday');
+
+    // The party screen doesn't show the list, so it isn't sent there.
+    expect(party.displayState(party.buildBase()).party.recent).toEqual([]);
   });
 
   it('lets co-hosts remove a song: every play of it and its files', async () => {

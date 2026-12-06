@@ -26,6 +26,8 @@ import { wifiView } from './wifi.ts';
 
 const ACTIVE_WINDOW_MS = 10 * 60_000;
 const RECENT_FAILED_MS = 30 * 60_000;
+/** "Played earlier" lists the songs of the last day. Older ones are kept, for quiet moments. */
+const RECENT_HISTORY_MS = 24 * 60 * 60_000;
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -195,7 +197,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       playing,
       skipVoters: playing ? (this.store.voters('skip_votes', [playing.id]).get(playing.id) ?? new Set()) : new Set(),
       queue: [...ready, ...pending].map(({ item, voters }) => ({ item, voters })),
-      recent: this.store.recentItems(5),
+      recent: this.store.recentItems(Date.now() - RECENT_HISTORY_MS),
     };
   }
 
@@ -245,7 +247,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
   displayState(base: BaseState): DisplayStateView {
     const joinUrls = this.guestUrls();
     return {
-      party: this.forUser(base, null),
+      party: withoutHistory(this.forUser(base, null)),
       joinUrl: joinUrls[0]!,
       joinUrls,
       wifi: wifiView(base.settings),
@@ -270,7 +272,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       guestUrls,
       guestPort: this.guestPort.status(),
       wifi: wifiView(base.settings),
-      party: this.forUser(base, null),
+      party: withoutHistory(this.forUser(base, null)),
       users,
       sources: this.sources.current,
       settings: base.settings,
@@ -306,4 +308,9 @@ function toItemView(item: QueueItem, users: Map<number, User>, voters: Set<numbe
     mine: me ? item.userId === me.id : false,
     addedAt: item.addedAt,
   };
+}
+
+/** The party screen and the host page don't show "Played earlier": leaves it out of their messages. */
+function withoutHistory(state: PartyStateView): PartyStateView {
+  return { ...state, recent: [] };
 }

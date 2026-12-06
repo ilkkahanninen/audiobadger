@@ -202,10 +202,11 @@ export class Store {
     return new Map(rows.map((r) => [r.userId, r.t]));
   }
 
-  recentItems(limit: number): QueueItem[] {
+  /** Songs that played or were skipped since `since`, newest first ("Played earlier"). */
+  recentItems(since: number, limit = 500): QueueItem[] {
     return this.db
-      .prepare(`${ITEM_SELECT} WHERE status IN ('played', 'skipped') ORDER BY ended_at DESC LIMIT ?`)
-      .all(limit) as QueueItem[];
+      .prepare(`${ITEM_SELECT} WHERE status IN ('played', 'skipped') AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`)
+      .all(since, limit) as QueueItem[];
   }
 
   failedItemsForUser(userId: number, since: number): QueueItem[] {
