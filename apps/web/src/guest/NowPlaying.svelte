@@ -35,7 +35,14 @@
       </p>
     </div>
     <div class="progress">
-      <Progress positionMs={np.positionMs} durationMs={np.durationMs} sampledAt={np.sampledAt} paused={np.paused} {clockOffset} />
+      <Progress
+        positionMs={np.positionMs}
+        durationMs={np.durationMs}
+        sampledAt={np.sampledAt}
+        paused={np.paused}
+        starting={np.starting}
+        {clockOffset}
+      />
     </div>
     <div class="skip">
       {#if np.canSkipNow}

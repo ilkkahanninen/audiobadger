@@ -100,6 +100,7 @@
             durationMs={np.durationMs}
             sampledAt={np.sampledAt}
             paused={np.paused}
+            starting={np.starting}
             clockOffset={live.clockOffset}
           />
         </div>

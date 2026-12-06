@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { Settings, SourceHealth } from '@badger/shared';
 import type { QueueItem } from '../../db/store.ts';
 import type { RoonClient, RoonZone } from '../../roon/connection.ts';
-import type { LibraryStatus, LibraryTrack } from '../../roon/library.ts';
+import type { CopyProgress, LibraryStatus, LibraryTrack } from '../../roon/library.ts';
 import { normalize, pickTrack, primaryArtist, searchTitle, type RoonTarget, type RoonTrack } from '../../roon/match.ts';
 import { EndDetector, type EndDetectorOptions, type PolledState } from '../end-detector.ts';
 import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
@@ -13,6 +13,7 @@ export interface RoonLibraryLike {
   readonly root: string | null;
   check(): Promise<LibraryStatus>;
   ensure(item: QueueItem): Promise<LibraryTrack>;
+  copyProgress(item: QueueItem): CopyProgress | null;
 }
 
 export interface RoonTiming {
@@ -23,6 +24,8 @@ export interface RoonTiming {
   findTimeoutMs: number;
   /** Pauses before searching the catalog again: Roon sometimes answers before its TIDAL results are in. */
   catalogRetryMs: number[];
+  /** How often a copy's progress is shown while a song waits for it. */
+  copyStatusMs: number;
   tickMs: number;
   /** After pause/resume, zone updates that still show the old state are ignored this long. */
   settleMs: number;
@@ -33,6 +36,7 @@ export const ROON_TIMING: RoonTiming = {
   resendAfterMs: 6_000,
   findTimeoutMs: 45_000,
   catalogRetryMs: [1_500, 3_000],
+  copyStatusMs: 1_000,
   tickMs: 500,
   settleMs: 3_000,
   // Roon's queue holds only our song (Play Now replaces the queue) and Roon Radio is off, so the
@@ -258,7 +262,19 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
     let play: () => Promise<RoonTrack | null>;
     let chosen: RoonTrack | null;
     if (item.playKind === 'file') {
-      const track = await this.library.ensure(item);
+      const status = (message: string | null) => {
+        if (session === this.session) this.emit('status', { itemId: item.id, message });
+      };
+      // Long songs take a while to copy over the network: show how far along it is.
+      const showCopy = () => status(copyStatus(this.library.copyProgress(item)));
+      showCopy();
+      const timer = setInterval(showCopy, this.timing.copyStatusMs);
+      let track: LibraryTrack;
+      try {
+        track = await this.library.ensure(item);
+      } finally {
+        clearInterval(timer);
+      }
       const target = { title: track.title, artist: track.artist };
       play = () => this.client.playTrack(session.zoneId, track.title, 'library', (tracks) => pickTrack(target, tracks));
       // Roon adds new files to its library within seconds.
@@ -266,8 +282,10 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       while (!(chosen = await play())) {
         if (session !== this.session) throw new Error('Playback was replaced');
         if (Date.now() > deadline) throw new Error('Roon didn’t add the song to its library.');
+        status('Waiting for Roon to add the song to its library…');
         await sleep(1_000);
       }
+      status(null);
     } else {
       const target = { title: item.title, artist: item.artist };
       play = async () => {
@@ -377,6 +395,14 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
     if (this.session?.timer) clearInterval(this.session.timer);
     this.session = null;
   }
+}
+
+/** What guests see while a song waits for its copy into Roon's folder. */
+export function copyStatus(progress: CopyProgress | null): string | null {
+  if (!progress) return null;
+  if (progress.state === 'waiting') return 'Getting the song ready for Roon…';
+  if (progress.fraction === null) return 'Copying the song to Roon…';
+  return `Copying the song to Roon… ${Math.floor(progress.fraction * 100)}%`;
 }
 
 /** Where guests' phones load a Roon search result's artwork from (served by this app). */

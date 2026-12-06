@@ -316,7 +316,7 @@
           <div class="track-text">
             <p class="track-title">{np.title}</p>
             <p class="track-artist">{np.artist ?? 'Unknown artist'}</p>
-            <p class="track-note">{s.playback.state === 'starting' ? 'Starting…' : pickNote(np)}</p>
+            <p class="track-note">{np.starting ?? pickNote(np)}</p>
           </div>
         {:else}
           <Artwork src={null} size={56} />

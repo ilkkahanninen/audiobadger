@@ -31,6 +31,8 @@ const MAX_START_ATTEMPTS = 10;
 export class PlaybackController extends EventEmitter<{ changed: [] }> {
   state: PlaybackState = 'idle';
   alert: string | null = null;
+  /** While a song starts: what's going on, if the player says (e.g. it's being copied to Roon). */
+  status: string | null = null;
   current: QueueItem | null = null;
   /** The current song is from earlier, playing because the queue is empty. */
   filler = false;
@@ -77,6 +79,11 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       adapter.on('notice', ({ itemId, message }) => {
         if (!this.isCurrent(adapter, itemId)) return;
         this.alert = message;
+        this.emit('changed');
+      });
+      adapter.on('status', ({ itemId, message }) => {
+        if (!this.isCurrent(adapter, itemId) || this.state !== 'starting' || message === this.status) return;
+        this.status = message;
         this.emit('changed');
       });
     }
@@ -295,6 +302,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.filler = filler;
     this.state = 'starting';
     this.alert = null;
+    this.status = null;
     this.durationMs = item.durationMs;
     this.sample(0);
     this.emit('changed');
@@ -304,6 +312,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       await adapter.play(item);
       if (this.current?.id === item.id) {
         this.state = 'playing';
+        this.status = null;
         this.lastProgressAt = Date.now();
         this.sample(0);
         this.emit('changed');
@@ -315,6 +324,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       this.adapter = null;
       this.filler = false;
       this.state = 'idle';
+      this.status = null;
       return err as Error;
     }
   }

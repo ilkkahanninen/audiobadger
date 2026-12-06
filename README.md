@@ -100,6 +100,10 @@ screen.
 The party screen is also at `/display` on any device: open it in any browser and click to go full
 screen. It shows only what guests can already see, plus the Wi-Fi details if you've entered them.
 
+When a song takes a while to start, the party screen says why under the song's progress bar, like
+"Copying the song to Roon… 45%" or "Waiting for NAD to start playing". Guests' phones show the
+same.
+
 ## How each source plays
 
 | Link | Played by | Private? |
@@ -185,15 +189,18 @@ While Roon is on, every song plays in the zone:
 - **Uploads and YouTube songs** are copied into an "AudioBadger" folder in Roon's folder as soon as
   they're queued, with clean tags, on one album called "AudioBadger". Roon adds them to its library
   within seconds. They stay there, and a song added again at a later party is reused. Without
-  Roon's folder, these songs play on the laptop.
+  Roon's folder, these songs play on the laptop. A song that's to play at once, like the first song
+  of the night, waits for its copy. A long one, like an hour-long DJ set, can take a few minutes
+  over Wi-Fi (an hour of YouTube audio is about 130 MB), and the party screen and guests' phones
+  show how far along the copy is.
 - AudioBadger uses "Play Now", which replaces the zone's queue, and turns off Roon Radio and repeat
   for the zone while it plays. They're turned back on when Roon is turned off, another zone is
   picked, or AudioBadger quits.
 - The host page's volume slider controls the zone's volume.
 - If Roon or the zone goes away, songs play the usual way on the laptop.
 
-A device waking from standby can take 20 seconds to start the first song; the host page says so
-meanwhile. AudioBadger uses Roon's official extension API
+A device waking from standby can take 20 seconds to start the first song. The host page, the party
+screen and guests' phones say so meanwhile. AudioBadger uses Roon's official extension API
 ([node-roon-api](https://github.com/RoonLabs/node-roon-api)). It finds songs through Roon's search
 menus by their English names (Library, Search, Tracks); it has only been tried with Roon in English.
 

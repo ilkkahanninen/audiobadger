@@ -229,6 +229,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
         positionMs: pb.positionMs,
         durationMs: pb.durationMs ?? base.playing.durationMs,
         paused: pb.state !== 'playing',
+        starting: pb.state === 'starting' ? (pb.status ?? pb.alert ?? 'Starting…') : null,
         sampledAt: pb.sampledAt,
         skipVotes: base.skipVoters.size,
         skipNeeded: skipThreshold(this.activeUserCount(), s),

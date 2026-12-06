@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from '@badger/shared';
 import { parseFile } from 'music-metadata';
 import { describe, expect, it } from 'vitest';
 import type { QueueItem } from '../db/store.ts';
-import { ffmpegArgs, fileStem, FOLDER_NAME, outputFormat, RoonLibrary } from './library.ts';
+import { ffmpegArgs, fileStem, FOLDER_NAME, followProgress, outputFormat, RoonLibrary } from './library.ts';
 
 const silent = { info() {}, warn() {} };
 const hasFfmpeg = (() => {
@@ -48,6 +48,16 @@ describe('RoonLibrary', () => {
     expect(args).toContain('attached_pic');
     expect(args).toContain('album=AudioBadger');
     expect(args.some((a) => a.startsWith('artist='))).toBe(false);
+    expect(args.join(' ')).toContain('-progress pipe:1');
+  });
+
+  it('follows ffmpeg’s progress, however its output is split', () => {
+    const times: number[] = [];
+    const feed = followProgress((ms) => times.push(ms));
+    feed('frame=0\nout_time_us=1500000\nout_time_ms=1500000\nprogress=continue\nout_ti');
+    feed('me_us=3250');
+    feed('000\nprogress=end\n');
+    expect(times).toEqual([1500, 3250]);
   });
 
   it.skipIf(!hasFfmpeg)('adds a song to Roon’s folder with clean tags, once', async () => {
@@ -61,7 +71,10 @@ describe('RoonLibrary', () => {
     const library = new RoonLibrary(() => ({ ...DEFAULT_SETTINGS, roonFolder }), media, silent);
     expect(await library.check()).toBe('ok');
 
-    const track = await library.ensure(song({ filePath: input }));
+    const copying = library.ensure(song({ filePath: input, durationMs: 1000 }));
+    expect(library.copyProgress(song())).toEqual({ state: 'waiting' });
+    const track = await copying;
+    expect(library.copyProgress(song())).toBeNull();
     expect(track.path).toBe(join(roonFolder, FOLDER_NAME, `${fileStem(song())}.m4a`));
     const meta = await parseFile(track.path);
     expect(meta.common).toMatchObject({ title: 'Morning Ferry', artist: 'Harbor Lights', album: 'AudioBadger', albumArtist: 'Various Artists' });

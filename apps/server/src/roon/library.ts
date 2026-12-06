@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { Settings } from '@badger/shared';
 import type { QueueItem } from '../db/store.ts';
@@ -11,8 +11,13 @@ import { run, Semaphore } from '../media/proc.ts';
 export const FOLDER_NAME = 'AudioBadger';
 const ALBUM = 'AudioBadger';
 const MAX_COVER_BYTES = 5_000_000;
+/** A copy that makes no progress for this long (e.g. the network went away) is given up. */
+const COPY_STALL_MS = 60_000;
 
 export type LibraryStatus = 'off' | 'ok' | 'unreachable';
+
+/** A copy in progress: waiting for another song's copy to finish, or how far along it is (0–1, if the song's length is known). */
+export type CopyProgress = { state: 'waiting' } | { state: 'copying'; fraction: number | null };
 
 /** A song in Roon's library, by the tags Roon knows it by. */
 export interface LibraryTrack {
@@ -42,6 +47,8 @@ interface Logger {
  */
 export class RoonLibrary {
   private readonly copies = new Map<string, Promise<LibraryTrack>>();
+  /** Copies not done yet, by sourceRef. */
+  private readonly inProgress = new Map<string, CopyProgress>();
   private readonly failed = new Set<string>();
   private readonly jobs = new Semaphore(1);
   private lastStatus: LibraryStatus = 'off';
@@ -91,14 +98,24 @@ export class RoonLibrary {
   ensure(item: QueueItem): Promise<LibraryTrack> {
     const existing = this.copies.get(item.sourceRef);
     if (existing) return existing;
+    this.inProgress.set(item.sourceRef, { state: 'waiting' });
     const job = this.jobs.use(() => this.copy(item));
     this.copies.set(item.sourceRef, job);
-    job.catch((err: Error) => {
-      this.copies.delete(item.sourceRef);
-      this.failed.add(item.sourceRef);
-      this.log.warn({ itemId: item.id, err: err.message }, 'could not add the song to Roon’s library');
-    });
+    job.then(
+      () => this.inProgress.delete(item.sourceRef),
+      (err: Error) => {
+        this.inProgress.delete(item.sourceRef);
+        this.copies.delete(item.sourceRef);
+        this.failed.add(item.sourceRef);
+        this.log.warn({ itemId: item.id, err: err.message }, 'could not add the song to Roon’s library');
+      },
+    );
     return job;
+  }
+
+  /** How the song's copy is going, or null if it isn't being copied. */
+  copyProgress(item: QueueItem): CopyProgress | null {
+    return this.inProgress.get(item.sourceRef) ?? null;
   }
 
   private async copy(item: QueueItem): Promise<LibraryTrack> {
@@ -110,21 +127,31 @@ export class RoonLibrary {
     const track: LibraryTrack = { path: join(folder, `${fileStem(item)}${format.ext}`), title: item.title, artist: item.artist };
     if (await exists(track.path)) return track;
 
+    const progress: CopyProgress = { state: 'copying', fraction: item.durationMs ? 0 : null };
+    this.inProgress.set(item.sourceRef, progress);
     // Not recursive: if Roon's folder isn't mounted, don't create it on this Mac.
     await mkdir(folder).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== 'EEXIST') throw err;
     });
-    const temp = join(this.mediaDir, `roon-${item.id}${format.ext}`);
+    // ffmpeg writes straight into Roon's folder, so converting and copying over the network
+    // happen at once. Roon ignores the unfinished file: it has no audio file extension until it's
+    // complete.
+    const part = `${track.path}.part`;
     const cover = format.cover ? await this.cover(item) : null;
     try {
-      await run(this.ffmpeg, ffmpegArgs(item.filePath, cover?.path ?? null, temp, format, track), { timeoutMs: 5 * 60_000 });
-      // Roon ignores the unfinished file: it has no audio file extension until it's complete.
-      await copyFile(temp, `${track.path}.part`);
-      await rename(`${track.path}.part`, track.path);
+      await run(this.ffmpeg, ffmpegArgs(item.filePath, cover?.path ?? null, part, format, track), {
+        idleTimeoutMs: COPY_STALL_MS,
+        onStdout: followProgress((ms) => {
+          if (item.durationMs) progress.fraction = Math.min(1, ms / item.durationMs);
+        }),
+      });
+      await rename(part, track.path);
       this.log.info({ itemId: item.id, file: basename(track.path) }, 'added to Roon’s library');
       return track;
+    } catch (err) {
+      await rm(part, { force: true }).catch(() => {});
+      throw err;
     } finally {
-      await rm(temp, { force: true });
       if (cover?.temporary) await rm(cover.path, { force: true });
     }
   }
@@ -166,7 +193,8 @@ export function outputFormat(path: string): Format {
 }
 
 export function ffmpegArgs(input: string, cover: string | null, output: string, format: Format, tags: { title: string; artist: string | null }): string[] {
-  const args = ['-y', '-loglevel', 'error', '-i', input];
+  // Progress goes to stdout as "key=value" lines (see followProgress).
+  const args = ['-y', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-i', input];
   if (cover) args.push('-i', cover);
   args.push('-map', '0:a:0');
   if (cover) args.push('-map', '1:v:0', '-c:v', 'mjpeg', '-disposition:v:0', 'attached_pic');
@@ -182,6 +210,22 @@ export function ffmpegArgs(input: string, cover: string | null, output: string, 
   if (format.muxer === 'mp3') args.push('-id3v2_version', '3');
   args.push('-f', format.muxer, output);
   return args;
+}
+
+/**
+ * Reads ffmpeg's `-progress` output, which may arrive in any pieces: calls `onTime` with how
+ * much of the song is written, in milliseconds.
+ */
+export function followProgress(onTime: (ms: number) => void): (chunk: string) => void {
+  let rest = '';
+  return (chunk) => {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop() ?? '';
+    for (const line of lines) {
+      const m = /^out_time_us=(\d+)$/.exec(line.trim());
+      if (m) onTime(Number(m[1]) / 1000);
+    }
+  };
 }
 
 /** "Artist - Title [a1b2c3d4]": readable, and the same for the same song at every party. */

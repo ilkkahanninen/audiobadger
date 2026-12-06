@@ -15,6 +15,8 @@ export interface AdapterEvents {
   error: [{ itemId: number; error: Error }];
   /** Something the host should know about the item, e.g. an ad playing first. `null` clears it. */
   notice: [{ itemId: number; message: string | null }];
+  /** While the item starts: what's going on, when it takes a while (e.g. copying it to Roon). `null` clears it. */
+  status: [{ itemId: number; message: string | null }];
 }
 
 /** A song's own player (its `PlayKind`), or Roon, which can play every kind. */

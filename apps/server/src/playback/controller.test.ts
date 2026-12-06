@@ -227,6 +227,24 @@ describe('PlaybackController', () => {
     expect(playback.alert).toBeNull();
   });
 
+  it('shows what’s going on while a song starts (copying it to Roon), on the TV too', async () => {
+    const { playback, party, file, add } = setup();
+    add('alice', 'a1');
+    let copied!: () => void;
+    file.play = async (item) => {
+      file.emit('status', { itemId: item.id, message: 'Copying the song to Roon… 40%' });
+      await new Promise<void>((r) => (copied = r));
+    };
+    const starting = () => party.forUser(party.buildBase(), null).nowPlaying?.starting;
+    playback.init();
+    await vi.waitFor(() => expect(playback.status).toBe('Copying the song to Roon… 40%'));
+    expect(starting()).toBe('Copying the song to Roon… 40%');
+    copied();
+    await vi.waitFor(() => expect(playback.state).toBe('playing'));
+    expect(playback.status).toBeNull();
+    expect(starting()).toBeNull();
+  });
+
   it('removing the playing song advances to the next', async () => {
     const { store, playback, party, file, add, user } = setup();
     const a1 = add('alice', 'a1');

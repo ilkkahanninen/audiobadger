@@ -83,6 +83,8 @@ export interface NowPlayingView extends QueueItemView {
   startedAt: number;
   positionMs: number;
   paused: boolean;
+  /** The song hasn't started yet: what's going on, e.g. "Copying the song to Roon… 45%". Null once it plays. */
+  starting: string | null;
   /** Server clock when positionMs was sampled; clients interpolate from this. */
   sampledAt: number;
   skipVotes: number;

@@ -2,9 +2,9 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import type { QueueItem } from '../../db/store.ts';
 import type { RoonClient, RoonScope, RoonZone } from '../../roon/connection.ts';
-import type { LibraryStatus } from '../../roon/library.ts';
+import type { CopyProgress, LibraryStatus } from '../../roon/library.ts';
 import type { RoonTrack } from '../../roon/match.ts';
-import { catalogQuery, RoonAdapter, type RoonLibraryLike, type RoonTiming } from './roon.ts';
+import { catalogQuery, copyStatus, RoonAdapter, type RoonLibraryLike, type RoonTiming } from './roon.ts';
 import type { ProgressEvent } from './types.ts';
 
 const ZONE = 'zone-1';
@@ -85,24 +85,32 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
   }
 }
 
-const library = (status: LibraryStatus = 'ok'): RoonLibraryLike & { ensured: number[] } => {
-  const ensured: number[] = [];
-  return {
-    ensured,
+const library = (status: LibraryStatus = 'ok'): RoonLibraryLike & { ensured: number[]; progress: CopyProgress | null; copyMs: number } => {
+  const lib = {
+    ensured: [] as number[],
+    /** What copyProgress says while a copy runs. */
+    progress: null as CopyProgress | null,
+    /** How long a copy takes. */
+    copyMs: 0,
     status,
     root: '/Volumes/roon',
     check: async () => status,
-    ensure: async (item) => {
-      ensured.push(item.id);
+    ensure: async (item: QueueItem) => {
+      lib.ensured.push(item.id);
+      if (lib.copyMs > 0) await wait(lib.copyMs);
+      lib.progress = null;
       return { path: `/Volumes/roon/AudioBadger/${item.title}.mp3`, title: item.title, artist: item.artist };
     },
+    copyProgress: () => lib.progress,
   };
+  return lib;
 };
 
 const TIMING: RoonTiming = {
   resendAfterMs: 60,
   findTimeoutMs: 400,
   catalogRetryMs: [10, 10],
+  copyStatusMs: 10,
   tickMs: 10,
   settleMs: 200,
   end: { nearEndMs: 0, endedSlackMs: 2_500, startTimeoutMs: 300 },
@@ -176,6 +184,26 @@ describe('RoonAdapter', () => {
     await adapter.play(file);
     expect(lib.ensured).toEqual([2]);
     expect(roon.plays).toEqual(['Morning Ferry']);
+  });
+
+  it('says how the copy is going, then that it waits for Roon’s library, while a file starts', async () => {
+    const { roon, adapter, lib } = setup();
+    const statuses: (string | null)[] = [];
+    adapter.on('status', (s) => statuses.push(s.message));
+    lib.progress = { state: 'copying', fraction: 0.456 };
+    lib.copyMs = 60;
+    setTimeout(() => roon.library.push({ title: 'Morning Ferry', subtitle: 'Harbor Lights' }), 150);
+    await adapter.play(item({ id: 2, playKind: 'file', title: 'Morning Ferry', artist: 'Harbor Lights', filePath: '/tmp/a.mp3' }));
+    expect(statuses[0]).toBe('Copying the song to Roon… 45%');
+    expect([...new Set(statuses)]).toEqual(['Copying the song to Roon… 45%', 'Waiting for Roon to add the song to its library…', null]);
+    expect(roon.plays).toEqual(['Morning Ferry']);
+  });
+
+  it('describes a copy for guests', () => {
+    expect(copyStatus(null)).toBeNull();
+    expect(copyStatus({ state: 'waiting' })).toBe('Getting the song ready for Roon…');
+    expect(copyStatus({ state: 'copying', fraction: null })).toBe('Copying the song to Roon…');
+    expect(copyStatus({ state: 'copying', fraction: 0.999 })).toBe('Copying the song to Roon… 99%');
   });
 
   it('gives up on a file Roon doesn’t add to its library', async () => {
