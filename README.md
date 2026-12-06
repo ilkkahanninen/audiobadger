@@ -99,6 +99,8 @@ screen.
 
 The party screen is also at `/display` on any device: open it in any browser and click to go full
 screen. It shows only what guests can already see, plus the Wi-Fi details if you've entered them.
+It fits TVs and tablets either way round. On smaller screens the cover shrinks so the whole title
+still shows. On portrait tablets the cover sits beside the title.
 
 When a song takes a while to start, the party screen says why under the song's progress bar, like
 "Copying the song to Roon… 45%" or "Waiting for NAD to start playing". Guests' phones show the

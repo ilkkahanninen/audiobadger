@@ -29,7 +29,7 @@
   const np = $derived(s?.party.nowPlaying ?? null);
   const queued = $derived(s ? s.party.queue.filter((q) => q.status === 'queued') : []);
 
-  // Show as many songs as fit on the screen, then "and N more".
+  // Show as many songs as fit on the screen, then "and N more". On short screens that can be none.
   let listHeight = $state(0);
   let rowHeight = $state(0);
   let moreHeight = $state(0);
@@ -44,8 +44,8 @@
   const fits = $derived.by(() => {
     if (!rowHeight || !listHeight) return 4;
     const all = Math.floor(listHeight / rowHeight);
-    if (queued.length <= all) return Math.max(1, all);
-    return Math.max(1, Math.floor((listHeight - (moreHeight || rowHeight / 2)) / rowHeight));
+    if (queued.length <= all) return all;
+    return Math.max(0, Math.floor((listHeight - (moreHeight || rowHeight / 2)) / rowHeight));
   });
   const upNext = $derived(queued.slice(0, fits));
   const more = $derived(queued.length - upNext.length);
@@ -85,7 +85,7 @@
           <div class="np" in:fly={{ y: reduceMotion ? 0 : 24, duration: reduceMotion ? 0 : 450 }}>
             <div class="cover"><Artwork src={np.artworkUrl} size={600} fluid /></div>
             <div class="meta">
-              <h2>{np.title}</h2>
+              <h2 class:long={np.title.length > 40}>{np.title}</h2>
               {#if np.artist}<p class="artist">{np.artist}</p>{/if}
               <p class="pick">
                 {np.filler ? 'From earlier' : `${np.addedBy.nickname}’s pick`} ·
@@ -142,7 +142,7 @@
 
       <section class="card next" aria-label="Up next">
         <h3 class="eyebrow">Up next</h3>
-        {#if upNext.length === 0}
+        {#if queued.length === 0}
           <p class="empty">
             {np?.filler ? 'Songs from earlier play until someone adds one.' : 'The queue is empty. Add something!'}
           </p>
@@ -166,7 +166,9 @@
               {/each}
             </ol>
             {#if more > 0}
-              <p class="more" bind:clientHeight={moreHeight}>and {more} more {more === 1 ? 'song' : 'songs'}</p>
+              <p class="more" bind:clientHeight={moreHeight}>
+                {upNext.length > 0 ? `and ${more} more` : more} {more === 1 ? 'song' : 'songs'}{upNext.length > 0 ? '' : ' waiting'}
+              </p>
             {/if}
           </div>
         {/if}
@@ -204,6 +206,7 @@
   }
 
   /* ---------- now playing ---------- */
+  /* The cover gives way on short screens (it shrinks, staying square); the words never do. */
   .now {
     min-width: 0;
     min-height: 0;
@@ -211,35 +214,47 @@
     flex-direction: column;
     justify-content: center;
     gap: 3vmin;
+    container-type: inline-size;
   }
   .np {
     display: flex;
     flex-direction: column;
     gap: 3.5vmin;
+    flex: 0 1 auto;
     min-height: 0;
   }
   .cover {
-    width: min(52vmin, 100%);
+    flex: 0 1 min(52vmin, 100cqi);
+    min-height: 0;
+    aspect-ratio: 1;
+    align-self: flex-start;
     border-radius: 0.4rem;
     box-shadow: 0 2vmin 6vmin rgb(0 0 0 / 0.45);
     --art-radius: 0.4rem;
   }
   .meta {
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
     min-width: 0;
+    /* The title's size follows the room it has. */
+    container-type: inline-size;
   }
   h2 {
-    font-size: 3.5rem;
+    font-size: clamp(1.5rem, 9cqi, 3.5rem);
     line-height: 1.08;
     letter-spacing: -0.025em;
     overflow-wrap: anywhere;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  /* Long titles, like a DJ set's, in smaller type. */
+  h2.long {
+    font-size: clamp(1.25rem, 6.5cqi, 2.75rem);
   }
   .artist {
     font-size: 1.75rem;
@@ -252,6 +267,7 @@
     color: var(--text-2);
   }
   .progress {
+    flex: none;
     --bar: 0.35rem;
     max-width: 52rem;
     font-size: 1.125rem;
@@ -291,6 +307,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+    container-type: inline-size;
   }
   .join h1 {
     font-size: 2.25rem;
@@ -301,8 +318,9 @@
     font-size: 1.125rem;
     color: var(--text-2);
   }
+  /* Addresses shrink to fit their column rather than break mid-number. */
   .url {
-    font-size: 1.375rem;
+    font-size: min(1.375rem, 10cqi);
     font-weight: 650;
     overflow-wrap: anywhere;
   }
@@ -334,6 +352,7 @@
     flex-direction: column;
     gap: 0.4rem;
     min-width: 0;
+    container-type: inline-size;
   }
   .step .qr {
     width: 100%;
@@ -361,7 +380,7 @@
     font-weight: 750;
   }
   .value {
-    font-size: 1.375rem;
+    font-size: min(1.375rem, 10cqi);
     font-weight: 650;
     line-height: 1.2;
     overflow-wrap: anywhere;
@@ -460,23 +479,46 @@
     color: var(--text);
   }
 
-  /* Portrait screens: now playing on top, the queue, then the join card. */
+  /* Portrait screens: now playing on top, the queue, then the join card. The queue gets what's left. */
   @media (orientation: portrait) {
     .display {
-      grid-template-columns: 1fr;
-      grid-template-rows: auto minmax(0, 1fr);
+      display: flex;
+      flex-direction: column;
+    }
+    .now {
+      flex: none;
     }
     .cover {
-      width: min(34vh, 100%);
+      flex-basis: min(34vh, 100cqi);
     }
     .side {
+      flex: 1 1 0;
       flex-direction: column-reverse;
+    }
+    .join {
+      flex: none;
     }
     .qr {
       width: 24vmin;
     }
     .step .qr {
       max-width: 24vmin;
+    }
+  }
+  /* Portrait tablets: the cover beside the words, so the queue still has room. Tall screens (TVs) keep the big cover. */
+  @media (orientation: portrait) and (max-height: 1300px) {
+    .np {
+      flex-direction: row;
+      align-items: center;
+      gap: 4vmin;
+    }
+    .cover {
+      flex: none;
+      width: min(32vw, 26vh);
+      align-self: center;
+    }
+    .meta {
+      flex: 1 1 0;
     }
   }
 </style>
