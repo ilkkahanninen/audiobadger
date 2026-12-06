@@ -11,6 +11,8 @@ export interface YtInfo {
   durationMs: number | null;
   artworkUrl: string | null;
   isLive: boolean;
+  /** SoundCloud has only a 30-second preview of it: the full song is for its subscribers. */
+  previewOnly: boolean;
 }
 
 export interface YtSearchResult {
@@ -21,6 +23,12 @@ export interface YtSearchResult {
   durationMs: number | null;
   artworkUrl: string | null;
 }
+
+/** Sites yt-dlp can search. */
+export type SearchSite = 'youtube' | 'soundcloud';
+const SEARCH_PREFIX: Record<SearchSite, string> = { youtube: 'ytsearch', soundcloud: 'scsearch' };
+/** SoundCloud's previews are left out of its results, so it's asked for this many times more. */
+const SOUNDCLOUD_EXTRA = 2;
 
 export class YtDlpError extends Error {}
 
@@ -122,18 +130,7 @@ export class YtDlp {
     );
     const j = JSON.parse(stdout) as Record<string, unknown>;
     if (j._type === 'playlist' || Array.isArray(j.entries)) return { playlist: playlistFromJson(j) };
-    const str = (k: string) => (typeof j[k] === 'string' && j[k] ? (j[k] as string) : null);
-    const duration = typeof j.duration === 'number' ? Math.round(j.duration * 1000) : null;
-    const liveStatus = str('live_status');
-    return {
-      sourceRef: `${str('extractor_key') ?? 'web'}:${str('id') ?? url}`,
-      webpageUrl: str('webpage_url') ?? url,
-      title: str('track') ?? str('title') ?? url,
-      artist: str('artist') ?? str('creator') ?? str('uploader') ?? str('channel'),
-      durationMs: duration,
-      artworkUrl: str('thumbnail'),
-      isLive: j.is_live === true || liveStatus === 'is_live' || liveStatus === 'is_upcoming',
-    };
+    return infoFromJson(j, url);
   }
 
   /** Downloads the best audio stream; returns the final file path. */
@@ -159,12 +156,14 @@ export class YtDlp {
     return path;
   }
 
-  async search(query: string, count = 5): Promise<YtSearchResult[]> {
+  async search(query: string, count = 5, site: SearchSite = 'youtube'): Promise<YtSearchResult[]> {
+    const asked = site === 'soundcloud' ? count * SOUNDCLOUD_EXTRA : count;
     const { stdout } = await this.exec(
-      [...this.baseArgs(), '-J', '--flat-playlist', '--', `ytsearch${count}:${query}`],
+      [...this.baseArgs(), '-J', '--flat-playlist', '--', `${SEARCH_PREFIX[site]}${asked}:${query}`],
       60_000,
     );
-    return searchResultsFromJson(JSON.parse(stdout) as Record<string, unknown>);
+    const j = JSON.parse(stdout) as Record<string, unknown>;
+    return (site === 'soundcloud' ? soundcloudResultsFromJson(j) : searchResultsFromJson(j)).slice(0, count);
   }
 
   private async exec(args: string[], timeoutMs: number) {
@@ -246,4 +245,57 @@ export function searchResultsFromJson(j: Record<string, unknown>): YtSearchResul
       },
     ];
   });
+}
+
+/**
+ * SoundCloud search results from `yt-dlp -J --flat-playlist scsearchN:…`. Songs only its
+ * subscribers can play in full are left out: they're listed with the preview's length, exactly
+ * 30 s, while real uploads' lengths have milliseconds.
+ */
+export function soundcloudResultsFromJson(j: Record<string, unknown>): YtSearchResult[] {
+  const entries = (Array.isArray(j.entries) ? j.entries : []) as Record<string, unknown>[];
+  return entries.flatMap((e) => {
+    const id = typeof e.id === 'string' ? e.id : typeof e.id === 'number' ? String(e.id) : null;
+    const url = typeof e.webpage_url === 'string' ? e.webpage_url : null;
+    if (!id || !url || e.duration === 30) return [];
+    return [
+      {
+        id,
+        url,
+        title: typeof e.title === 'string' ? e.title : '',
+        channel: typeof e.uploader === 'string' ? e.uploader : null,
+        durationMs: typeof e.duration === 'number' ? Math.round(e.duration * 1000) : null,
+        artworkUrl: soundcloudArtwork(e.thumbnails),
+      },
+    ];
+  });
+}
+
+/** The 300 px cover, or else the largest with a known size. */
+function soundcloudArtwork(thumbnails: unknown): string | null {
+  const all = (Array.isArray(thumbnails) ? thumbnails : []) as { id?: unknown; url?: unknown; width?: unknown }[];
+  const usable = all.filter((t) => typeof t.url === 'string');
+  const medium = usable.find((t) => t.id === 't300x300');
+  if (medium) return medium.url as string;
+  const sized = usable.filter((t) => typeof t.width === 'number').sort((a, b) => (b.width as number) - (a.width as number));
+  return (sized[0]?.url as string | undefined) ?? null;
+}
+
+/** A song from `yt-dlp -J <link>`. */
+export function infoFromJson(j: Record<string, unknown>, url: string): YtInfo {
+  const str = (k: string) => (typeof j[k] === 'string' && j[k] ? (j[k] as string) : null);
+  const duration = typeof j.duration === 'number' ? Math.round(j.duration * 1000) : null;
+  const liveStatus = str('live_status');
+  const formats = (Array.isArray(j.formats) ? j.formats : []) as { format_id?: unknown }[];
+  return {
+    sourceRef: `${str('extractor_key') ?? 'web'}:${str('id') ?? url}`,
+    webpageUrl: str('webpage_url') ?? url,
+    title: str('track') ?? str('title') ?? url,
+    artist: str('artist') ?? str('creator') ?? str('uploader') ?? str('channel'),
+    durationMs: duration,
+    artworkUrl: str('thumbnail'),
+    isLive: j.is_live === true || liveStatus === 'is_live' || liveStatus === 'is_upcoming',
+    // SoundCloud names its 30-second streams "…_preview".
+    previewOnly: formats.length > 0 && formats.every((f) => typeof f.format_id === 'string' && f.format_id.includes('preview')),
+  };
 }

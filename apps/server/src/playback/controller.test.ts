@@ -192,11 +192,11 @@ describe('PlaybackController', () => {
     });
     const { party, sources } = setup(undefined, [health('tidal-search', true), health('roon', true)]);
     await sources.refresh();
-    expect(party.searchSources()).toEqual(['roon', 'tidal', 'youtube']);
+    expect(party.searchSources()).toEqual(['roon', 'tidal', 'youtube', 'soundcloud']);
 
     const off = setup(undefined, [health('tidal-search', false)]);
     await off.sources.refresh();
-    expect(off.party.searchSources()).toEqual(['youtube']);
+    expect(off.party.searchSources()).toEqual(['youtube', 'soundcloud']);
   });
 
   it('stops the previous adapter when switching players', async () => {

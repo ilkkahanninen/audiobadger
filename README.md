@@ -6,9 +6,10 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
 - **Adding songs:** guests can add
   - songs they search for: typing a song or artist instead of a link searches, with a tab for
     each place to search: Roon (while songs play through Roon), TIDAL (with a TIDAL developer
-    app's keys, see [TIDAL search](#tidal-search)) and YouTube. The first available one is
-    searched, and the phone remembers the tab picked last. Tapping a result adds it. A song
-    that's already waiting is marked, and tapping it votes for it.
+    app's keys, see [TIDAL search](#tidal-search)), YouTube and SoundCloud. The first available
+    one is searched, and the phone remembers the tab picked last. Tapping a result adds it. A
+    song that's already waiting is marked, and tapping it votes for it. Bandcamp can't be
+    searched (it has no way for apps to), but Bandcamp links work.
   - links from Spotify, TIDAL, YouTube, SoundCloud, Bandcamp, or any other site
     [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports
   - direct links to audio files
@@ -110,6 +111,10 @@ screen. It shows only what guests can already see, plus the Wi-Fi details if you
 | Any, while Roon is on | **Roon**, in the chosen zone (see below) | No: plays appear in Roon's history and the linked TIDAL or Qobuz account's |
 | A song found by searching Roon | **Roon**; from YouTube if Roon is off by its turn | As above |
 | A song found by searching TIDAL | Like a pasted TIDAL link | As above |
+
+SoundCloud lets only its subscribers play some songs in full, many major-label releases among
+them. Without an account, only a 30-second preview of these can be played, so they can't be added:
+search leaves them out, and a link to one is refused.
 
 ### Spotify
 

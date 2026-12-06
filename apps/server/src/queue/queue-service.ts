@@ -9,7 +9,7 @@ import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } fr
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
-import { YtDlpError, type YtDlp } from '../media/ytdlp.ts';
+import { YtDlpError, type SearchSite, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
 import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
 import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
@@ -61,7 +61,7 @@ export interface FoundSong {
   durationMs: number | null;
 }
 
-/** Searches besides YouTube's, available while they're set up. */
+/** Searches besides yt-dlp's (YouTube, SoundCloud), available while they're set up. */
 export interface Searchers {
   roon?: (query: string) => Promise<FoundSong[]>;
   tidal?: (query: string) => Promise<FoundSong[]>;
@@ -74,7 +74,24 @@ export interface QueueServiceOptions {
   searchers?: Searchers;
 }
 
-const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube' };
+const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube', soundcloud: 'SoundCloud' };
+/** yt-dlp's name for each site it searches, as in a pasted link's sourceRef ("Youtube:<id>"). */
+const EXTRACTORS: Record<SearchSite, string> = { youtube: 'Youtube', soundcloud: 'Soundcloud' };
+const PREVIEW_ONLY = 'SoundCloud lets only its subscribers play this song in full, so it would be a 30-second preview.';
+
+/** A YouTube or SoundCloud search result, keyed as it would be once its link is added. */
+function ytdlpSong(site: SearchSite, r: YtSearchResult): FoundSong {
+  return {
+    sourceRef: `${EXTRACTORS[site]}:${r.id}`,
+    link: r.url,
+    roon: null,
+    title: r.title,
+    // Auto-generated channels of an artist's music are called "Artist - Topic".
+    artist: r.channel?.replace(/ - Topic$/, '') ?? null,
+    artworkUrl: r.artworkUrl,
+    durationMs: r.durationMs,
+  };
+}
 
 /** A Roon song is the same song when its title and artists are. */
 export function roonSourceRef(title: string, artist: string | null): string {
@@ -233,17 +250,8 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   private async find(source: SearchSource, words: string): Promise<FoundSong[]> {
     let found: FoundSong[];
     try {
-      if (source === 'youtube') {
-        found = (await this.ytdlp.search(words, SEARCH_RESULTS)).map((r) => ({
-          sourceRef: `Youtube:${r.id}`,
-          link: r.url,
-          roon: null,
-          title: r.title,
-          // Auto-generated channels of an artist's music are called "Artist - Topic".
-          artist: r.channel?.replace(/ - Topic$/, '') ?? null,
-          artworkUrl: r.artworkUrl,
-          durationMs: r.durationMs,
-        }));
+      if (source === 'youtube' || source === 'soundcloud') {
+        found = (await this.ytdlp.search(words, SEARCH_RESULTS, source)).map((r) => ytdlpSong(source, r));
       } else {
         const searcher = this.searchers[source];
         if (!searcher) throw new UserError(`Searching ${SEARCH_NAMES[source]} isn’t available right now.`);
@@ -416,6 +424,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       return { collection: this.collectionView(user, 'ytdlp', info.playlist, settings) };
     }
     if (info.isLive) throw new UserError('Live streams are not supported.');
+    if (info.previewOnly) throw new UserError(PREVIEW_ONLY);
     this.assertDuration(info.durationMs, settings);
     const dup = this.handleDuplicate(user, info.sourceRef);
     if (dup) return dup;

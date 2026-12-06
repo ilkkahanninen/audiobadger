@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { playlistFromJson, searchResultsFromJson } from './ytdlp.ts';
+import { infoFromJson, playlistFromJson, searchResultsFromJson, soundcloudResultsFromJson } from './ytdlp.ts';
 
 // Shaped like `yt-dlp --flat-playlist -J` output.
 
@@ -111,5 +111,106 @@ describe('searchResultsFromJson', () => {
         artworkUrl: 'https://i.ytimg.com/vi/XPFJOMBmn0E/mqdefault.jpg',
       },
     ]);
+  });
+});
+
+describe('soundcloudResultsFromJson', () => {
+  const thumbs = (base: string) =>
+    ['large', 't300x300', 'crop', 't500x500', 'original'].map((id, i) => ({
+      id,
+      url: `${base}-${id}.jpg`,
+      ...(id === 'original' ? {} : { width: [100, 300, 400, 500][i], height: [100, 300, 400, 500][i] }),
+    }));
+
+  it('reads songs with their uploader and 300 px cover, leaving out 30-second previews', () => {
+    const results = soundcloudResultsFromJson({
+      _type: 'playlist',
+      entries: [
+        // Shaped like `yt-dlp -J --flat-playlist scsearchN:…` output.
+        {
+          _type: 'url',
+          ie_key: 'Soundcloud',
+          id: '254111945',
+          url: 'https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A254111945',
+          webpage_url: 'https://soundcloud.com/daftpunkofficialmusic/get-lucky',
+          title: 'Get Lucky (feat. Pharrell Williams and Nile Rodgers)',
+          uploader: 'Daft Punk',
+          duration: 30.0,
+          thumbnails: thumbs('https://i1.sndcdn.com/a'),
+        },
+        {
+          _type: 'url',
+          ie_key: 'Soundcloud',
+          id: '88335161',
+          webpage_url: 'https://soundcloud.com/eldjkb/get-lucky-original-version',
+          title: 'Get Lucky [Original Version] - Daft Punk',
+          uploader: 'DJ KB',
+          duration: 246.381,
+          thumbnails: thumbs('https://i1.sndcdn.com/b').filter((t) => t.id !== 't300x300'),
+        },
+        { _type: 'url', ie_key: 'Soundcloud', id: '1', title: 'No page link', duration: 100 },
+        {
+          _type: 'url',
+          ie_key: 'Soundcloud',
+          id: 30117384,
+          webpage_url: 'https://soundcloud.com/someone/get-lucky-cover',
+          title: 'Get Lucky (cover)',
+          uploader: 'Someone',
+          duration: 201.5,
+          thumbnails: thumbs('https://i1.sndcdn.com/c'),
+        },
+      ],
+    });
+    expect(results).toEqual([
+      {
+        id: '88335161',
+        url: 'https://soundcloud.com/eldjkb/get-lucky-original-version',
+        title: 'Get Lucky [Original Version] - Daft Punk',
+        channel: 'DJ KB',
+        durationMs: 246_381,
+        // No 300 px cover: the largest with a known size.
+        artworkUrl: 'https://i1.sndcdn.com/b-t500x500.jpg',
+      },
+      {
+        id: '30117384',
+        url: 'https://soundcloud.com/someone/get-lucky-cover',
+        title: 'Get Lucky (cover)',
+        channel: 'Someone',
+        durationMs: 201_500,
+        artworkUrl: 'https://i1.sndcdn.com/c-t300x300.jpg',
+      },
+    ]);
+  });
+});
+
+describe('infoFromJson', () => {
+  const base = {
+    extractor_key: 'Soundcloud',
+    id: '254111945',
+    webpage_url: 'https://soundcloud.com/daftpunkofficialmusic/get-lucky',
+    title: 'Get Lucky',
+    uploader: 'Daft Punk',
+    duration: 30.0,
+  };
+
+  it('reads a song', () => {
+    expect(infoFromJson({ ...base, formats: [{ format_id: 'hls_aac_160k' }] }, 'https://on.soundcloud.com/x')).toEqual({
+      sourceRef: 'Soundcloud:254111945',
+      webpageUrl: 'https://soundcloud.com/daftpunkofficialmusic/get-lucky',
+      title: 'Get Lucky',
+      artist: 'Daft Punk',
+      durationMs: 30_000,
+      artworkUrl: null,
+      isLive: false,
+      previewOnly: false,
+    });
+  });
+
+  it('notices when SoundCloud has only a preview of it', () => {
+    const preview = { ...base, formats: [{ format_id: 'hls_mp3_1_0_preview' }, { format_id: 'http_mp3_1_0_preview' }] };
+    expect(infoFromJson(preview, base.webpage_url).previewOnly).toBe(true);
+    const mixed = { ...base, formats: [{ format_id: 'hls_mp3_1_0_preview' }, { format_id: 'hls_aac_160k' }] };
+    expect(infoFromJson(mixed, base.webpage_url).previewOnly).toBe(false);
+    expect(infoFromJson(base, base.webpage_url).previewOnly).toBe(false);
   });
 });

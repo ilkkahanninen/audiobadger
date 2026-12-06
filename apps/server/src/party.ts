@@ -92,14 +92,15 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     this.emit('changed');
   }
 
-  /** Where guests can search now, best first: Roon (while it plays songs), TIDAL (with developer keys), YouTube. */
+  /** Where guests can search now, best first: Roon (while it plays songs), TIDAL (with developer keys), YouTube, SoundCloud. */
   searchSources(): SearchSource[] {
     const available: Record<SearchSource, boolean> = {
       roon: this.sources.isOk('roon'),
       tidal: this.sources.isOk('tidal-search'),
       youtube: this.sources.isOk('ytdlp'),
+      soundcloud: this.sources.isOk('ytdlp'),
     };
-    return (['roon', 'tidal', 'youtube'] as const).filter((s) => available[s]);
+    return (['roon', 'tidal', 'youtube', 'soundcloud'] as const).filter((s) => available[s]);
   }
 
   activeUserCount(): number {

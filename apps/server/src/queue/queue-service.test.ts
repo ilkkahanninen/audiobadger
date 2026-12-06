@@ -39,7 +39,7 @@ const playlist: Collection = {
 
 function song(id: string): YtInfo {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false };
+  return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false, previewOnly: false };
 }
 
 function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}) {
@@ -48,7 +48,7 @@ function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
   );
   // Downloads never finish, so added songs stay waiting.
-  const search = vi.fn(async (_query: string, _count?: number): Promise<YtSearchResult[]> => found);
+  const search = vi.fn(async (_query: string, _count?: number, site?: string): Promise<YtSearchResult[]> => (site === 'soundcloud' ? soundcloudFound : found));
   const ytdlp = { resolve, download: () => new Promise(() => {}), search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
@@ -72,6 +72,25 @@ const found: YtSearchResult[] = [
     title: 'Ten hours of it',
     channel: 'Someone',
     durationMs: 36_000_000,
+    artworkUrl: null,
+  },
+];
+
+const soundcloudFound: YtSearchResult[] = [
+  {
+    id: '30117384',
+    url: 'https://soundcloud.com/someone/get-lucky-cover',
+    title: 'Get Lucky (cover)',
+    channel: 'Someone',
+    durationMs: 201_500,
+    artworkUrl: null,
+  },
+  {
+    id: '88335161',
+    url: 'https://soundcloud.com/eldjkb/get-lucky-original-version',
+    title: 'Get Lucky [Original Version] - Daft Punk',
+    channel: 'DJ KB',
+    durationMs: 246_381,
     artworkUrl: null,
   },
 ];
@@ -186,7 +205,7 @@ describe('search', () => {
         inQueue: 'waiting',
       },
     ]);
-    expect(search).toHaveBeenCalledWith('never gonna', 12);
+    expect(search).toHaveBeenCalledWith('never gonna', 12, 'youtube');
   });
 
   it('remembers results for a while, but not whether songs are queued', async () => {
@@ -348,5 +367,51 @@ describe('a song found on Roon', () => {
     const again = await queue.addAgain(bob, item.id);
     expect(again.duplicate).toBe(false);
     expect(again.item).toMatchObject({ sourceKind: 'roon', title: 'Get Lucky', userId: bob.id, artworkUrl: '/api/roon/image/k1' });
+  });
+});
+
+describe('searching SoundCloud', () => {
+  it('finds songs with yt-dlp, keyed like their links', async () => {
+    const { queue, resolve, search, store, user } = setup();
+    resolve.mockResolvedValueOnce({
+      sourceRef: 'Soundcloud:88335161',
+      webpageUrl: 'https://soundcloud.com/eldjkb/get-lucky-original-version',
+      title: 'Get Lucky [Original Version] - Daft Punk',
+      artist: 'DJ KB',
+      durationMs: 246_381,
+      artworkUrl: null,
+      isLive: false,
+      previewOnly: false,
+    });
+    await queue.submitLink(user, 'https://soundcloud.com/eldjkb/get-lucky-original-version');
+
+    const results = await queue.search(store.createUser('bob', 'hash-bob'), 'get lucky', 'soundcloud');
+    expect(search).toHaveBeenCalledWith('get lucky', 12, 'soundcloud');
+    expect(results.map((r) => [r.key, r.link, r.problem, r.inQueue])).toEqual([
+      ['Soundcloud:30117384', 'https://soundcloud.com/someone/get-lucky-cover', null, null],
+      ['Soundcloud:88335161', 'https://soundcloud.com/eldjkb/get-lucky-original-version', null, 'waiting'],
+    ]);
+
+    // YouTube's results for the same words are separate.
+    expect((await queue.search(user, 'get lucky'))[0]!.key).toBe('Youtube:dQw4w9WgXcQ');
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a song SoundCloud has only a preview of', async () => {
+    const { queue, resolve, store, user } = setup();
+    resolve.mockResolvedValueOnce({
+      sourceRef: 'Soundcloud:254111945',
+      webpageUrl: 'https://soundcloud.com/daftpunkofficialmusic/get-lucky',
+      title: 'Get Lucky',
+      artist: 'Daft Punk',
+      durationMs: 30_000,
+      artworkUrl: null,
+      isLive: false,
+      previewOnly: true,
+    });
+    await expect(queue.submitLink(user, 'https://soundcloud.com/daftpunkofficialmusic/get-lucky')).rejects.toThrow(
+      'SoundCloud lets only its subscribers play this song in full, so it would be a 30-second preview.',
+    );
+    expect(store.listItems(['pending', 'queued'])).toEqual([]);
   });
 });

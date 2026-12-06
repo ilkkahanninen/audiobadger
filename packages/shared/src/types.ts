@@ -4,7 +4,7 @@ import { z } from 'zod';
 export type SourceKind = 'spotify' | 'tidal' | 'ytdlp' | 'direct' | 'upload' | 'roon';
 export type PlayKind = 'spotify' | 'tidal' | 'file' | 'roon';
 /** Where guests can search for songs, in the order the tabs are shown. */
-export const SEARCH_SOURCES = ['roon', 'tidal', 'youtube'] as const;
+export const SEARCH_SOURCES = ['roon', 'tidal', 'youtube', 'soundcloud'] as const;
 export type SearchSource = (typeof SEARCH_SOURCES)[number];
 export type ItemStatus = 'pending' | 'queued' | 'playing' | 'played' | 'skipped' | 'failed' | 'removed';
 export type UserRole = 'guest' | 'cohost';

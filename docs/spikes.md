@@ -59,7 +59,7 @@
 
 ## Search APIs (2026-12-06)
 
-Guests' search covers YouTube (yt-dlp), and now Roon and TIDAL. What was tried:
+Guests' search covers YouTube and SoundCloud (yt-dlp), Roon and TIDAL. What was tried:
 
 - **TIDAL, through the desktop app's login:** not possible. The app keeps its session in an
   encrypted store, and its web pages are rendered in the browser. tidal.com's search pages answer
@@ -79,6 +79,14 @@ Guests' search covers YouTube (yt-dlp), and now Roon and TIDAL. What was tried:
     `GET /v2/albums?filter[id]=…&include=coverArt`. Each takes at most 20 ids, repeated as
     separate `filter[id]` parameters. Covers come in several sizes, each with its width in `meta`.
   - Playback isn't allowed this way, so found songs play like pasted TIDAL links.
+- **SoundCloud:** yt-dlp searches it (`scsearchN:…`, like `ytsearchN:…`) in about 1 s. Entries
+  have `id`, `webpage_url`, `title`, `uploader`, `duration` and `thumbnails` (`t300x300` among
+  them), but no formats. Songs only SoundCloud's subscribers can play in full are listed with
+  `duration` exactly `30.0`, the preview's length; real uploads' lengths have milliseconds. A link
+  to one has only `…_preview` formats, so yt-dlp would download the 30-second preview. Search
+  leaves these out, asking for twice as many results to make up for them.
+- **Bandcamp:** left out. There's no search API, yt-dlp can't search it, and bandcamp.com/search
+  answers scripts with a JavaScript "Client Challenge" page. Links still work.
 - **Spotify's Web API:** left out. Since February 2026 a developer app needs its owner to have
   Premium, client-credentials access is being phased out, and search returns at most 10 results.
 - **Roon:** the browse API already used for playback searches the library and linked services
