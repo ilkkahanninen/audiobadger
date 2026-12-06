@@ -22,7 +22,8 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
     this rotates fairly between guests.
   - A guest can't vote for their own songs.
 - **Skipping:** the current song is skipped once enough guests vote to skip
-  (by default half of the active guests, at least 2). Guests can skip their own song right away.
+  (by default half of the active guests, at least 2). Guests can skip their own song right away,
+  and anyone can skip a song from earlier (see Quiet moments) right away.
 - **Quiet moments:** optionally, when the queue runs out, songs that already played come back in
   random order. A song a guest adds takes over right away. When the app starts, they wait until a
   guest's song has played, or until the host presses Play.

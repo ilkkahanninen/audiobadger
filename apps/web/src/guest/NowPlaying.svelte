@@ -40,7 +40,7 @@
     <div class="skip">
       {#if np.canSkipNow}
         <button class="btn btn-danger" disabled={busy} onclick={() => skip(true)}>
-          {np.mine ? 'Skip my song' : 'Skip'}
+          {np.mine && !np.filler ? 'Skip my song' : 'Skip'}
         </button>
       {:else}
         <button

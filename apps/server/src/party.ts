@@ -123,7 +123,9 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     else this.queue.remove(itemId);
   }
 
+  /** Whether the user's skip vote skips at once: co-hosts, the adder (if allowed), and anyone during a song from earlier. */
   canSkipNow(user: User, playing: QueueItem): boolean {
+    if (this.playback.filler) return true;
     return user.role === 'cohost' || (playing.userId === user.id && this.store.getSettings().adderCanSkip);
   }
 
@@ -195,7 +197,9 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       settings,
       users,
       playing,
-      skipVoters: playing ? (this.store.voters('skip_votes', [playing.id]).get(playing.id) ?? new Set()) : new Set(),
+      // A song from earlier is skipped without votes; any on its row are from when it first played.
+      skipVoters:
+        playing && !this.playback.filler ? (this.store.voters('skip_votes', [playing.id]).get(playing.id) ?? new Set()) : new Set(),
       queue: [...ready, ...pending].map(({ item, voters }) => ({ item, voters })),
       recent: this.store.recentItems(Date.now() - RECENT_HISTORY_MS),
     };

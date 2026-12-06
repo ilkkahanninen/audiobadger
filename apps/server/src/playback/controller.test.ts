@@ -266,6 +266,27 @@ describe('songs from earlier', () => {
     expect(store.lastPlayedAtByUser()).toEqual(fairness);
   });
 
+  it('lets anyone skip one right away, without votes', async () => {
+    const { store, playback, party, file, played, user } = setup();
+    const p1 = played('alice', 'p1', 1000);
+    const p2 = played('bob', 'p2', 2000);
+    // A vote from when p1 first played doesn't count now.
+    store.setVote('skip_votes', p1.id, user('bob').id, true);
+    user('carol');
+    user('dave');
+    store.updateSettings({ fillWithPastSongs: true });
+    const history = store.getItem(p1.id);
+    playback.init();
+    await playback.resume();
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id]));
+
+    const forCarol = party.forUser(party.buildBase(), user('carol')).nowPlaying;
+    expect(forCarol).toMatchObject({ filler: true, canSkipNow: true, skipVotes: 0, skipVotedByMe: false });
+    await party.skipVote(user('carol'), true);
+    await vi.waitFor(() => expect(file.played).toEqual([p1.id, p2.id]));
+    expect(store.getItem(p1.id)).toEqual(history);
+  });
+
   it('waits for the queue to run out after the app starts', async () => {
     const { store, queue, playback, file, played, add } = setup();
     const p1 = played('alice', 'p1', 1000);
