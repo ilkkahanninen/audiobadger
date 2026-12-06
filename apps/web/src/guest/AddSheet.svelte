@@ -84,6 +84,10 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
+    // Close the keyboard before the field is disabled or replaced by the song picker. iOS Safari
+    // otherwise hides it without scrolling back, and taps land below where they're aimed (on the
+    // first song instead of the close button) until the page is scrolled.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (isLink) void addLink();
     else void runSearch();
   }
