@@ -88,12 +88,14 @@
 </dialog>
 
 <style>
+  /* Above the on-screen keyboard while it's up (see lib/keyboard.ts). */
   dialog {
-    margin: auto auto 0;
+    margin: auto auto var(--keyboard, 0px);
     padding: 0;
     width: 100%;
     max-width: 34rem;
-    max-height: calc(100dvh - 2rem);
+    max-height: calc(var(--visible-height, 100dvh) - 2rem);
+    overflow-y: auto;
     border: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     background: var(--surface);
