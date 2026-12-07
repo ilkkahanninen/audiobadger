@@ -46,6 +46,17 @@ export async function readFileMetadata(path: string, artDir: string): Promise<Fi
   };
 }
 
+/** A part of a link, decoded for reading; a broken escape ("100%") is kept as it is. */
+export function decodeLinkPart(part: string): string {
+  return part.replace(/(%[0-9a-f]{2})+/gi, (escapes) => {
+    try {
+      return decodeURIComponent(escapes);
+    } catch {
+      return escapes;
+    }
+  });
+}
+
 /** "Artist - Title.mp3" → { artist, title } as a fallback when tags are missing. */
 export function titleFromFilename(filename: string): { title: string; artist: string | null } {
   const stem = basename(filename, extname(filename)).replace(/[_]+/g, ' ').trim();

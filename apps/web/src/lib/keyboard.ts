@@ -31,3 +31,12 @@ export function followKeyboard(): void {
   viewport.addEventListener('scroll', schedule);
   update();
 }
+
+/**
+ * Puts the on-screen keyboard away by taking focus from the field. Call it before a sheet with a
+ * focused field closes or changes: iOS Safari otherwise hides the keyboard without scrolling back,
+ * and taps land below where they're aimed until the page is scrolled.
+ */
+export function closeKeyboard(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}

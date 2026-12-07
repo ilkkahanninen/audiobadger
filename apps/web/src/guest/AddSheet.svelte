@@ -3,6 +3,7 @@
   import { extractLink, guessProvider, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
   import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
+  import { closeKeyboard } from '../lib/keyboard';
   import Icon from '../lib/Icon.svelte';
   import PickSongs from './PickSongs.svelte';
   import SearchResults from './SearchResults.svelte';
@@ -69,7 +70,7 @@
       searches = {};
     } else if (!open && dialog.open) {
       // Put the keyboard away before the field goes; see submit().
-      blurFocus();
+      closeKeyboard();
       dialog.close();
     }
   });
@@ -82,10 +83,6 @@
     open = true;
     flushSync();
     linkInput?.focus();
-  }
-
-  function blurFocus() {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
 
   function done(res: AddResponse) {
@@ -105,7 +102,7 @@
     // Close the keyboard before the field is disabled or replaced by the song picker. iOS Safari
     // otherwise hides it without scrolling back, and taps land below where they're aimed (on the
     // first song instead of the close button) until the page is scrolled.
-    blurFocus();
+    closeKeyboard();
     if (isLink) void addLink();
     else void runSearch();
   }

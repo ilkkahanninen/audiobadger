@@ -12,7 +12,7 @@ import { openDb } from './db/db.ts';
 import { KioskDisplay } from './display/kiosk.ts';
 import { Store, type QueueItem } from './db/store.ts';
 import { GuestListener } from './http/guest-listener.ts';
-import { currentUser, isLoopback, registerRoutes } from './http/routes.ts';
+import { currentUser, isHostRequest, isLoopback, registerRoutes } from './http/routes.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
@@ -261,7 +261,7 @@ app.register(async (ws) => {
   });
 
   ws.get('/ws/host', { websocket: true }, (socket, req) => {
-    if (!isLoopback(req)) {
+    if (!isHostRequest(req)) {
       socket.close(4003, 'Host controls are only available on the laptop.');
       return;
     }
@@ -298,6 +298,9 @@ app.setNotFoundHandler((req, reply) => {
 });
 
 // ---------- lifecycle ----------
+
+// A promise someone forgot to handle shouldn't end the party: it's logged, and the music plays on.
+process.on('unhandledRejection', (err) => log.error({ err }, 'unhandled rejection'));
 
 syncRoon();
 void roonLibrary.check();

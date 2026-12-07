@@ -194,7 +194,8 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
         if (current) this.feed(session, current);
       });
     } catch (err) {
-      if (session === this.session) {
+      // Also when stopped while starting (skipped, say): a "Play Now" still on its way would start it.
+      if (session === this.session || this.session === null) {
         this.endSession();
         // Don't let it start later, on top of whatever plays next.
         await this.client.control(session.zoneId, 'pause').catch(() => {});
@@ -275,8 +276,11 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       } finally {
         clearInterval(timer);
       }
+      // Copying can take minutes, and the song may have been skipped meanwhile: don't start it then.
+      if (session !== this.session) throw new Error('Playback was replaced');
       const target = { title: track.title, artist: track.artist };
-      play = () => this.client.playTrack(session.zoneId, track.title, 'library', (tracks) => pickTrack(target, tracks));
+      play = async () =>
+        session === this.session ? this.client.playTrack(session.zoneId, track.title, 'library', (tracks) => pickTrack(target, tracks)) : null;
       // Roon adds new files to its library within seconds.
       const deadline = Date.now() + this.timing.findTimeoutMs;
       while (!(chosen = await play())) {
@@ -290,6 +294,7 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
       const target = { title: item.title, artist: item.artist };
       play = async () => {
         for (const query of catalogQueries(target)) {
+          if (session !== this.session) return null;
           const found = await this.client.playTrack(session.zoneId, query, 'catalog', (tracks) => pickTrack(target, tracks));
           if (found) return found;
         }

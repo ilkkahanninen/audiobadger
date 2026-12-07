@@ -7,7 +7,7 @@ import { parseLink, type CollectionView, type SearchResultView, type SearchSourc
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
-import { NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
+import { decodeLinkPart, NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
 import { YtDlpError, type SearchSite, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
 import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
@@ -191,7 +191,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       case 'tidal':
         return this.addProviderTrack(user, parsed.kind, parsed.trackId, parsed.url, settings);
       case 'direct':
-        return this.addDirect(user, parsed.url);
+        return this.addDirect(user, parsed.url, settings);
       case 'ytdlp':
         return this.addYtDlp(user, parsed.url, settings, list);
     }
@@ -299,24 +299,29 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     this.assertDuration(item.durationMs, settings);
     const path = join(this.config.uploadsDir, `${randomUUID()}${extname(item.filePath)}`);
     await copyFile(item.filePath, path, constants.COPYFILE_FICLONE);
-    const meta = await readFileMetadata(path, this.config.mediaDir).catch(() => null);
-    const copy = this.store.insertItem({
-      userId: user.id,
-      sourceKind: 'upload',
-      sourceRef: item.sourceRef,
-      url: null,
-      playKind: 'file',
-      playRef: null,
-      filePath: path,
-      title: item.title,
-      artist: item.artist,
-      artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : null,
-      durationMs: item.durationMs,
-      status: 'queued',
-      addedAt: Date.now(),
-    });
-    this.changed();
-    return { item: copy, duplicate: false, voted: false };
+    let result: AddResult | undefined;
+    try {
+      const meta = await readFileMetadata(path, this.config.mediaDir).catch(() => null);
+      result = this.insertChecked(user, settings, {
+        userId: user.id,
+        sourceKind: 'upload',
+        sourceRef: item.sourceRef,
+        url: null,
+        playKind: 'file',
+        playRef: null,
+        filePath: path,
+        title: item.title,
+        artist: item.artist,
+        artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : null,
+        durationMs: item.durationMs,
+        status: 'queued',
+        addedAt: Date.now(),
+      });
+      return result;
+    } finally {
+      // The copy isn't needed when the song was added meanwhile, or the guest's limit was reached.
+      if (!result || result.duplicate) await rm(path, { force: true });
+    }
   }
 
   /** Adds an uploaded file that has already been written to disk. */
@@ -327,7 +332,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       const meta = await readFileMetadata(path, this.config.mediaDir);
       this.assertDuration(meta.durationMs, settings);
       const fromName = titleFromFilename(originalName);
-      const item = this.store.insertItem({
+      const { item } = this.insertChecked(user, settings, {
         userId: user.id,
         sourceKind: 'upload',
         sourceRef: `upload:${basename(path)}`,
@@ -342,7 +347,6 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         status: 'queued',
         addedAt: Date.now(),
       });
-      this.changed();
       return item;
     } catch (err) {
       await rm(path, { force: true });
@@ -405,13 +409,12 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       fallback: null,
       addedAt: Date.now(),
     };
-    const item = this.store.insertItem(base);
-    if (!native) this.startJob(item);
-    this.changed();
-    return { item, duplicate: false, voted: false };
+    return this.insertChecked(user, settings, base);
   }
 
   private async addYtDlp(user: User, url: string, settings: Settings, list: boolean): Promise<AddResult | Listed> {
+    // yt-dlp fetches any page it's given, so a link to the local network would make the laptop open it.
+    await assertPublicLink(url);
     let info;
     try {
       info = await this.ytdlp.resolve(url);
@@ -429,7 +432,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     const dup = this.handleDuplicate(user, info.sourceRef);
     if (dup) return dup;
 
-    const item = this.store.insertItem({
+    return this.insertChecked(user, settings, {
       userId: user.id,
       sourceKind: 'ytdlp',
       sourceRef: info.sourceRef,
@@ -444,22 +447,15 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       status: 'pending',
       addedAt: Date.now(),
     });
-    this.startJob(item);
-    this.changed();
-    return { item, duplicate: false, voted: false };
   }
 
-  private async addDirect(user: User, url: string): Promise<AddResult> {
-    try {
-      await assertPublicHost(new URL(url));
-    } catch (err) {
-      throw new UserError((err as Error).message);
-    }
+  private async addDirect(user: User, url: string, settings: Settings): Promise<AddResult> {
+    await assertPublicLink(url);
     const dup = this.handleDuplicate(user, url);
     if (dup) return dup;
-    const name = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? 'audio');
+    const name = decodeLinkPart(new URL(url).pathname.split('/').pop() || 'audio');
     const { title, artist } = titleFromFilename(name);
-    const item = this.store.insertItem({
+    return this.insertChecked(user, settings, {
       userId: user.id,
       sourceKind: 'direct',
       sourceRef: url,
@@ -474,7 +470,19 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       status: 'pending',
       addedAt: Date.now(),
     });
-    this.startJob(item);
+  }
+
+  /**
+   * Adds a new song. The checks made before any waiting are made again right before, with no
+   * waiting in between: a request for the same song, or more of the guest's own, may have been
+   * added meanwhile.
+   */
+  private insertChecked(user: User, settings: Settings, newItem: NewQueueItem): AddResult {
+    this.assertQuota(user, settings);
+    const dup = this.handleDuplicate(user, newItem.sourceRef);
+    if (dup) return dup;
+    const item = this.store.insertItem(newItem);
+    if (item.status === 'pending') this.startJob(item);
     this.changed();
     return { item, duplicate: false, voted: false };
   }
@@ -547,7 +555,8 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       });
       this.startJob(updated);
     } else {
-      this.store.updateItem(item.id, { status: 'failed', error: error.message, endedAt: Date.now() });
+      // It never played, so it doesn't count as the guest's song playing (see lastPlayedAtByUser).
+      this.store.updateItem(item.id, { status: 'failed', error: error.message, endedAt: Date.now(), startedAt: null });
     }
     this.changed();
   }
@@ -704,6 +713,15 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
 /** Why a song of this length can't be added, if it can't. */
 function tooLong(durationMs: number | null, settings: Settings): string | null {
   return durationMs !== null && durationMs > settings.maxDurationMin * 60_000 ? `Longer than ${settings.maxDurationMin} minutes` : null;
+}
+
+/** Refuses links to the laptop itself or the local network. */
+async function assertPublicLink(url: string): Promise<void> {
+  try {
+    await assertPublicHost(new URL(url));
+  } catch (err) {
+    throw new UserError((err as Error).message);
+  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

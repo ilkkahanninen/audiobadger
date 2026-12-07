@@ -21,6 +21,20 @@ vi.mock('../resolve/providers.ts', async (importOriginal) => ({
   tidalMetadata,
 }));
 
+vi.mock('../media/download.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../media/download.ts')>();
+  const { isIP } = await import('node:net');
+  return {
+    ...actual,
+    // No name lookups in tests: names count as public, and addresses are checked.
+    assertPublicHost: async (url: URL) => {
+      if (isIP(url.hostname.replace(/^\[|\]$/g, ''))) await actual.assertPublicHost(url);
+    },
+    // Downloads never finish, so added songs stay waiting.
+    downloadAudioFile: () => new Promise(() => {}),
+  };
+});
+
 const silent = { info() {}, warn() {}, error() {} };
 const SP = '4uLU6hMCjMI75M1A2tKUQC';
 
@@ -162,6 +176,59 @@ describe('submitLink', () => {
     await expect(queue.submitLink(user, `https://open.spotify.com/playlist/${SP}`)).rejects.toThrow(
       'That playlist has no songs that can be added.',
     );
+  });
+});
+
+describe('adding at the same time', () => {
+  const LINK = 'https://tidal.com/browse/track/777';
+
+  it('adds a song once when two guests add it together; the second one is a vote', async () => {
+    const meta = { title: 'Together', artist: 'A', artworkUrl: null, durationMs: 200_000 };
+    tidalMetadata.mockResolvedValueOnce(meta).mockResolvedValueOnce(meta);
+    const { queue, store, user } = setup(async () => true);
+    const bob = store.createUser('bob', 'hash-bob');
+    const results = await Promise.all([queue.addLink(user, LINK), queue.addLink(bob, LINK)]);
+    expect(results.map((r) => [r.duplicate, r.voted])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+    expect(store.listItems(['queued'])).toHaveLength(1);
+  });
+
+  it('keeps a guest to their limit when they add songs together', async () => {
+    const { queue, store, user } = setup();
+    store.updateSettings({ maxQueuedPerUser: 1 });
+    const results = await Promise.allSettled([
+      queue.submitLink(user, 'https://www.youtube.com/watch?v=eeeeeeeeeee'),
+      queue.submitLink(user, 'https://www.youtube.com/watch?v=fffffffffff'),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect(store.countActiveForUser(user.id)).toBe(1);
+  });
+});
+
+describe('links to the local network', () => {
+  it('are refused before yt-dlp opens them', async () => {
+    const { queue, resolve, user } = setup();
+    for (const link of ['http://192.168.1.1/cgi-bin/reboot', 'http://127.0.0.1:8420/', 'http://[::ffff:127.0.0.1]:8420/']) {
+      await expect(queue.submitLink(user, link)).rejects.toThrow('Links to local network addresses are not allowed.');
+    }
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('are refused for audio files too, written in any form', async () => {
+    const { queue, user } = setup();
+    await expect(queue.submitLink(user, 'http://[::ffff:7f00:1]:8420/x.mp3')).rejects.toThrow(
+      'Links to local network addresses are not allowed.',
+    );
+  });
+});
+
+describe('an audio file link', () => {
+  it('is named from the link, even with a broken escape in it', async () => {
+    const { queue, user } = setup();
+    const { item } = await queue.addLink(user, 'https://example.com/Mix%20100%.mp3');
+    expect(item).toMatchObject({ sourceKind: 'direct', title: 'Mix 100%', status: 'pending' });
   });
 });
 

@@ -16,6 +16,24 @@ interface Logger {
 const PLAYER_NAMES: Record<PlayerKind, string> = { file: 'the player', tidal: 'the TIDAL app', spotify: 'the Spotify app', roon: 'Roon' };
 const STALL_TIMEOUT_MS = 20_000;
 const MAX_START_ATTEMPTS = 10;
+/** After the host's own pause or play, how long the player's reports may still be from before it. */
+const SETTLE_MS = 2_000;
+
+/** Why a song stopped while it was starting: it was skipped or removed, or the app is closing. */
+type CancelReason = 'skipped' | 'removed' | 'shutdown';
+
+/** A start that was called off (see endEarly). */
+class StartCancelled {
+  constructor(readonly reason: CancelReason) {}
+}
+
+/** Rejects with the signal's reason once it's aborted. */
+function whenAborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
 
 /**
  * Owns "what is playing now". Picks the next song with the selector when the current one
@@ -47,6 +65,11 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   private chain: Promise<void> = Promise.resolve();
   private watchdog: NodeJS.Timeout | null = null;
   private initialized = false;
+  private disposed = false;
+  /** The song starting now, and how to stop waiting for its player. */
+  private starting: { itemId: number; abort: AbortController } | null = null;
+  /** Until then, the player's reports may be from before the host's own pause or play. */
+  private settleUntil = 0;
   /** A silence may be filled with songs from earlier: a guest's song has played, or the host pressed Play. */
   private mayFill = false;
 
@@ -69,12 +92,12 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     for (const adapter of this.players.all) {
       adapter.on('progress', (e) => this.onProgress(adapter, e));
       adapter.on('ended', ({ itemId }) => {
-        if (this.isCurrent(adapter, itemId)) this.enqueue(() => this.finishAndAdvance('played'));
+        if (this.isCurrent(adapter, itemId)) void this.finishIfCurrent(adapter, itemId, 'played');
       });
       adapter.on('error', ({ itemId, error }) => {
         if (!this.isCurrent(adapter, itemId)) return;
         this.log.warn({ itemId, err: error.message }, 'playback error');
-        this.enqueue(() => this.finishAndAdvance('failed', error.message));
+        void this.finishIfCurrent(adapter, itemId, 'failed', error.message);
       });
       adapter.on('notice', ({ itemId, message }) => {
         if (!this.isCurrent(adapter, itemId)) return;
@@ -93,14 +116,16 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     if (this.watchdog) clearInterval(this.watchdog);
+    this.starting?.abort.abort('shutdown' satisfies CancelReason);
     await this.chain;
     for (const adapter of this.players.all) await adapter.dispose().catch(() => {});
   }
 
   /** Start playing if idle and something is queued; a song from earlier gives way to a queued one. */
   kick(): void {
-    if (!this.initialized || this.hostPaused) return;
+    if (!this.initialized || this.disposed || this.hostPaused) return;
     if (this.state === 'idle') this.enqueue(() => this.advanceIfIdle());
     else if (this.filler) this.enqueue(() => this.interruptFiller());
   }
@@ -116,20 +141,23 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     }
   }
 
-  skip(): Promise<void> {
-    return this.enqueue(() => (this.current ? this.finishAndAdvance('skipped') : Promise.resolve()));
+  /** Skips the song playing or starting: `itemId`, the current one unless given. */
+  skip(itemId = this.current?.id): Promise<void> {
+    return this.endEarly(itemId, 'skipped');
   }
 
-  /** The current item was removed by its owner or the host. */
-  removeCurrent(): Promise<void> {
-    return this.enqueue(() => (this.current ? this.finishAndAdvance('removed') : Promise.resolve()));
+  /** The playing or starting item (`itemId`, the current one unless given) was removed by its owner or the host. */
+  removeCurrent(itemId = this.current?.id): Promise<void> {
+    return this.endEarly(itemId, 'removed');
   }
 
   pause(): Promise<void> {
     return this.enqueue(async () => {
       this.hostPaused = true;
       if (this.adapter && this.state === 'playing') {
+        this.settleUntil = Date.now() + SETTLE_MS;
         await this.adapter.pause();
+        this.settleUntil = Date.now() + SETTLE_MS;
         this.state = 'paused';
         this.sample(this.estimatedPosition());
       }
@@ -145,7 +173,9 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         // A song was added while paused: play it rather than the song from earlier.
         await this.finishAndAdvance('skipped');
       } else if (this.adapter && this.current && this.state === 'paused') {
+        this.settleUntil = Date.now() + SETTLE_MS;
         await this.adapter.resume();
+        this.settleUntil = Date.now() + SETTLE_MS;
         this.state = 'playing';
         this.lastProgressAt = Date.now();
         this.sample(this.positionMs);
@@ -204,6 +234,37 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     return this.adapter === adapter && this.current?.id === itemId;
   }
 
+  /**
+   * Ends a song before its time. One that's still starting stops at once, without waiting for its
+   * player to finish starting it (copying it to Roon, say, or an ad on Spotify): the start ends,
+   * marks it, and the next song starts.
+   */
+  private endEarly(itemId: number | undefined, status: 'skipped' | 'removed'): Promise<void> {
+    if (itemId === undefined) return Promise.resolve();
+    const startingNow = this.starting?.itemId === itemId;
+    if (startingNow) this.starting!.abort.abort(status satisfies CancelReason);
+    // If it started just before that, it ends here instead.
+    const done = this.finishIfCurrent(null, itemId, status);
+    // That waits for the next song to start; the request that ended this one needn't.
+    return startingNow ? Promise.resolve() : done;
+  }
+
+  /**
+   * Ends `itemId` (on `adapter`, if given) if it's still the current song when its turn in the
+   * queue of transitions comes: an event can be about a song that has ended since.
+   */
+  private finishIfCurrent(
+    adapter: PlayerAdapter | null,
+    itemId: number,
+    status: 'played' | 'skipped' | 'failed' | 'removed',
+    error?: string,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.current?.id !== itemId || (adapter !== null && this.adapter !== adapter)) return;
+      await this.finishAndAdvance(status, error);
+    });
+  }
+
   private async advanceIfIdle(): Promise<void> {
     if (this.state === 'idle' && !this.hostPaused) await this.advance();
   }
@@ -231,6 +292,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   }
 
   private async advance(): Promise<void> {
+    if (this.disposed) return;
     for (let attempt = 0; attempt < MAX_START_ATTEMPTS; attempt++) {
       const candidates = this.store.listItems(['queued']);
       if (candidates.length === 0) {
@@ -253,6 +315,14 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.mayFill = true;
         return;
       }
+      if (result instanceof StartCancelled) {
+        // Left as it is on closing: the next start counts it as played.
+        if (result.reason === 'shutdown') return;
+        this.store.updateItem(item.id, { status: result.reason, endedAt: Date.now() });
+        this.log.info({ itemId: item.id, title: item.title, status: result.reason }, 'finished while starting');
+        attempt--;
+        continue;
+      }
       this.queue.handlePlayFailure(item, result);
     }
     await this.goIdle();
@@ -274,6 +344,10 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.store.clearVotes('skip_votes', item.id);
         const result = await this.startOrFallBack(item, adapter, true);
         if (result === true) return;
+        if (result instanceof StartCancelled) {
+          if (result.reason === 'shutdown') return;
+          continue;
+        }
         this.fillers.failed(item);
       }
     }
@@ -284,17 +358,20 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
    * Starts an item. If that fails and the song now has another player (e.g. Roon went away, or
    * a file couldn't be added to Roon's library), tries that one.
    */
-  private async startOrFallBack(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error> {
+  private async startOrFallBack(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error | StartCancelled> {
     const result = await this.start(item, adapter, filler);
-    if (result === true) return true;
+    if (result === true || result instanceof StartCancelled) return result;
     const other = this.players.for(item);
     if (!other || other === adapter) return result;
     this.log.info({ itemId: item.id, via: other.kind }, 'trying another player');
     return this.start(item, other, filler);
   }
 
-  /** Starts an item: true once it plays, or why it couldn't start. */
-  private async start(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error> {
+  /** Starts an item: true once it plays, why it couldn't start, or that it was called off (see endEarly). */
+  private async start(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<true | Error | StartCancelled> {
+    const abort = new AbortController();
+    this.starting = { itemId: item.id, abort };
+    let playing: Promise<void> | null = null;
     if (this.lastAdapter && this.lastAdapter !== adapter) await this.lastAdapter.stop().catch(() => {});
     this.current = item;
     this.adapter = adapter;
@@ -309,7 +386,9 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
 
     try {
       this.log.info({ itemId: item.id, title: item.title, via: adapter.kind, filler }, 'starting');
-      await adapter.play(item);
+      if (abort.signal.aborted) throw abort.signal.reason;
+      playing = adapter.play(item);
+      await Promise.race([playing, whenAborted(abort.signal)]);
       if (this.current?.id === item.id) {
         this.state = 'playing';
         this.status = null;
@@ -319,13 +398,23 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       }
       return true;
     } catch (err) {
-      this.log.warn({ itemId: item.id, err: (err as Error).message }, 'could not start playback');
       this.current = null;
       this.adapter = null;
       this.filler = false;
       this.state = 'idle';
       this.status = null;
+      if (abort.signal.aborted) {
+        const reason = abort.signal.reason as CancelReason;
+        this.log.info({ itemId: item.id, reason }, 'stopped while starting');
+        // Nothing waits for the player any more: stopping it makes it give up starting the song.
+        playing?.catch(() => {});
+        await adapter.stop().catch(() => {});
+        return new StartCancelled(reason);
+      }
+      this.log.warn({ itemId: item.id, err: (err as Error).message }, 'could not start playback');
       return err as Error;
+    } finally {
+      if (this.starting?.abort === abort) this.starting = null;
     }
   }
 
@@ -367,12 +456,15 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     }
     // Re-sync if our interpolated clock drifted noticeably.
     if (Math.abs(this.estimatedPosition() - e.positionMs) > 1500) changed = true;
-    if (e.playing && this.state === 'paused') {
+    // Right after the host's own pause or play, a report may be from before it: it isn't
+    // someone pausing or playing in the player.
+    const settling = this.hostPaused || Date.now() < this.settleUntil;
+    if (e.playing && this.state === 'paused' && Date.now() >= this.settleUntil) {
       this.state = 'playing';
       this.hostPaused = false;
       this.alert = null;
       changed = true;
-    } else if (!e.playing && this.state === 'playing') {
+    } else if (!e.playing && this.state === 'playing' && !settling) {
       this.state = 'paused';
       this.alert = `Paused outside AudioBadger (in ${PLAYER_NAMES[adapter.kind]}).`;
       changed = true;
@@ -385,7 +477,8 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     if (this.state !== 'playing' || !this.current) return;
     if (Date.now() - this.lastProgressAt > STALL_TIMEOUT_MS) {
       this.log.warn({ itemId: this.current.id }, 'playback stalled');
-      this.enqueue(() => this.finishAndAdvance('failed', 'Playback stalled.'));
+      // Asked again every 5 seconds while the last ask waits its turn: only the first one counts.
+      void this.finishIfCurrent(this.adapter, this.current.id, 'failed', 'Playback stalled.');
     }
   }
 

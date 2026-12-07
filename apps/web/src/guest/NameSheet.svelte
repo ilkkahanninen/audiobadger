@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { api } from '../lib/api';
+  import { closeKeyboard } from '../lib/keyboard';
 
   /** Changing your own name: a bottom sheet opened from the name badge. */
   let {
@@ -29,6 +30,8 @@
       // Selected, to type over, once the field shows the name.
       void tick().then(() => input.select());
     } else if (!open && dialog.open) {
+      // The name field has focus: put the keyboard away first (see closeKeyboard).
+      closeKeyboard();
       dialog.close();
     }
   });

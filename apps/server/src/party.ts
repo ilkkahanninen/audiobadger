@@ -80,6 +80,11 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return user;
   }
 
+  /** True when the token belongs to a guest the host has banned. */
+  isBanned(token: string | undefined): boolean {
+    return !!token && !!this.store.getUserByTokenHash(hashToken(token))?.bannedAt;
+  }
+
   touch(user: User): void {
     if (Date.now() - user.lastSeenAt > 30_000) this.store.touchUser(user.id);
   }
@@ -114,13 +119,13 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     const playing = this.playback.current;
     if (!playing) throw new UserError('Nothing is playing.');
     if (vote && this.canSkipNow(user, playing)) {
-      await this.playback.skip();
+      await this.playback.skip(playing.id);
       return;
     }
     this.store.setVote('skip_votes', playing.id, user.id, vote);
     const votes = this.store.voters('skip_votes', [playing.id]).get(playing.id)?.size ?? 0;
     if (votes >= skipThreshold(this.activeUserCount(), this.store.getSettings())) {
-      await this.playback.skip();
+      await this.playback.skip(playing.id);
     } else {
       this.emit('changed');
     }
@@ -131,7 +136,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     if (!item) throw new UserError('No such song.', 404);
     const allowed = user === 'host' || user.role === 'cohost' || item.userId === user.id;
     if (!allowed) throw new UserError('You can only remove your own songs.', 403);
-    if (item.status === 'playing') await this.playback.removeCurrent();
+    if (item.status === 'playing') await this.playback.removeCurrent(itemId);
     else this.queue.remove(itemId);
   }
 

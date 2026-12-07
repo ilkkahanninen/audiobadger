@@ -66,3 +66,33 @@ describe('renaming from Badger Audio', () => {
     expect(store.getItem(none.id)!.filePath).toBeNull();
   });
 });
+
+describe('a guest’s failed songs', () => {
+  it('include a song that failed recently after waiting long in the queue', () => {
+    const store = new Store(openDb(':memory:'));
+    const user = store.createUser('alice', 'hash');
+    const MIN = 60_000;
+    const now = 100 * MIN;
+    const item = (sourceRef: string, addedAt: number) =>
+      store.insertItem({
+        userId: user.id,
+        sourceKind: 'upload',
+        sourceRef,
+        url: null,
+        playKind: 'file',
+        playRef: null,
+        filePath: null,
+        title: sourceRef,
+        artist: null,
+        artworkUrl: null,
+        durationMs: null,
+        status: 'queued',
+        addedAt,
+      });
+    const waitedLong = item('waited-long', now - 40 * MIN);
+    store.updateItem(waitedLong.id, { status: 'failed', endedAt: now - 1 * MIN });
+    const longAgo = item('long-ago', now - 50 * MIN);
+    store.updateItem(longAgo.id, { status: 'failed', endedAt: now - 45 * MIN });
+    expect(store.failedItemsForUser(user.id, now - 30 * MIN).map((i) => i.title)).toEqual(['waited-long']);
+  });
+});

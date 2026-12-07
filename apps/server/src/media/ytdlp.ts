@@ -1,6 +1,7 @@
 import { chmod, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Collection, CollectionTrack } from '../resolve/collections.ts';
+import { decodeLinkPart } from './metadata.ts';
 import { lastLine, run } from './proc.ts';
 
 export interface YtInfo {
@@ -223,7 +224,7 @@ export function playlistFromJson(j: Record<string, unknown>): Collection {
 function titleFromUrl(link: string): string | null {
   const last = new URL(link).pathname.split('/').filter(Boolean).pop();
   if (!last) return null;
-  const words = decodeURIComponent(last).replace(/[-_]+/g, ' ').trim();
+  const words = decodeLinkPart(last).replace(/[-_]+/g, ' ').trim();
   return words ? words[0]!.toUpperCase() + words.slice(1) : null;
 }
 

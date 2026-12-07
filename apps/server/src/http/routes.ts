@@ -64,6 +64,30 @@ export function isLoopback(req: FastifyRequest): boolean {
     .every((ip) => loop(ip.trim()));
 }
 
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function isLoopbackUrl(value: string): boolean {
+  try {
+    return LOOPBACK_NAMES.has(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True for host controls used from this app's own page on the laptop. Being on the laptop isn't
+ * enough: another website open in the host's browser connects from the laptop too. Its requests
+ * carry its own Origin, or are marked cross-site, and a site that re-points its name at the laptop
+ * (DNS rebinding) still sends its own name as Host.
+ */
+export function isHostRequest(req: FastifyRequest): boolean {
+  if (!isLoopback(req)) return false;
+  if (!isLoopbackUrl(`http://${req.headers.host ?? ''}`)) return false;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const origin = req.headers.origin;
+  return origin === undefined || isLoopbackUrl(origin);
+}
+
 export function currentUser(req: FastifyRequest, party: Party): User | null {
   return party.authenticate(req.cookies[COOKIE]);
 }
@@ -100,6 +124,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const { nickname } = joinSchema.parse(req.body);
     const existing = currentUser(req, party);
     if (existing) return party.forUser(party.buildBase(), existing);
+    // Banned guests don't count as joined, but they don't get to join again as someone new either.
+    if (party.isBanned(req.cookies[COOKIE])) throw new UserError('You’ve been removed from this party.', 403);
     const { user, token } = party.join(nickname);
     reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', maxAge: ONE_YEAR_S });
     return party.forUser(party.buildBase(), user);
@@ -157,7 +183,13 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       throw new UserError('Only audio files can be uploaded.');
     }
     const dest = join(config.uploadsDir, `${randomUUID()}.${ext || 'audio'}`);
-    await pipeline(file.file, createWriteStream(dest));
+    try {
+      await pipeline(file.file, createWriteStream(dest));
+    } catch (err) {
+      // The upload broke off (the phone left the Wi-Fi, say): nothing will ever use what arrived.
+      await rm(dest, { force: true });
+      throw err;
+    }
     if (file.file.truncated) {
       await rm(dest, { force: true });
       throw new UserError(`File is too large (max ${Math.round(maxBytes / 1e6)} MB).`);
@@ -229,7 +261,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 
   app.register(async (host) => {
     host.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
-      if (!isLoopback(req)) return reply.status(403).send({ error: 'Host controls are only available on the laptop.' });
+      if (!isHostRequest(req)) return reply.status(403).send({ error: 'Host controls are only available on the laptop.' });
     });
 
     host.post('/api/host/pause', async () => {

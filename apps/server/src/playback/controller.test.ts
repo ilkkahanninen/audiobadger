@@ -270,6 +270,72 @@ describe('PlaybackController', () => {
     expect(playback.current?.id).toBe(b1.id);
   });
 
+  it('doesn’t let a failing song’s late error end the song after it', async () => {
+    const { store, playback, file, add } = setup();
+    const a1 = add('alice', 'a1');
+    const b1 = add('bob', 'b1');
+    // Like mpv with a broken file: it reports an error for the song, and its start fails too.
+    file.play = async (item) => {
+      if (item.id === a1.id) {
+        file.emit('error', { itemId: a1.id, error: new Error('broken file') });
+        throw new Error('mpv could not play the file');
+      }
+      file.played.push(item.id);
+    };
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([b1.id]));
+    await settle();
+    expect(playback.current?.id).toBe(b1.id);
+    expect(playback.state).toBe('playing');
+    expect(store.getItem(a1.id)?.status).toBe('failed');
+    expect(store.getItem(b1.id)?.status).toBe('playing');
+  });
+
+  it('skips a song that is still starting at once, without waiting for its player', async () => {
+    const { store, playback, party, file, add, user } = setup();
+    const a1 = add('alice', 'a1');
+    const b1 = add('bob', 'b1');
+    const c1 = add('carol', 'c1');
+    // a1 takes forever to start (an hour-long song copied to Roon, say), and so does b1.
+    const slow = new Set([a1.id, b1.id]);
+    file.play = async (item) => {
+      if (slow.has(item.id)) await new Promise(() => {});
+      file.played.push(item.id);
+    };
+    playback.init();
+    await vi.waitFor(() => expect(playback.state).toBe('starting'));
+    expect(playback.current?.id).toBe(a1.id);
+
+    // The host skips; the request is answered although the next song is still starting.
+    await playback.skip();
+    await vi.waitFor(() => expect(playback.current?.id).toBe(b1.id));
+    expect(store.getItem(a1.id)?.status).toBe('skipped');
+
+    // Its adder removes the next one while it starts.
+    await party.removeItem(user('bob'), b1.id);
+    await vi.waitFor(() => expect(file.played).toEqual([c1.id]));
+    expect(store.getItem(b1.id)?.status).toBe('removed');
+    expect(playback.state).toBe('playing');
+  });
+
+  it('doesn’t mistake its own pause for one in the player', async () => {
+    const { playback, file, add } = setup();
+    const a1 = add('alice', 'a1');
+    playback.init();
+    await vi.waitFor(() => expect(playback.state).toBe('playing'));
+    // The player reports the pause before its pause command has returned.
+    file.pause = async () => {
+      file.emit('progress', { itemId: a1.id, positionMs: 1000, durationMs: 180_000, playing: false });
+    };
+    await playback.pause();
+    expect(playback.state).toBe('paused');
+    expect(playback.alert).toBeNull();
+    // A report from before the pause, arriving after it, doesn't start the song again.
+    file.emit('progress', { itemId: a1.id, positionMs: 900, durationMs: 180_000, playing: true });
+    expect(playback.state).toBe('paused');
+    expect(playback.isHostPaused).toBe(true);
+  });
+
   it('does not count votes for your own song', async () => {
     const { queue, add, user } = setup();
     const a1 = add('alice', 'a1');

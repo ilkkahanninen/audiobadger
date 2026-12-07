@@ -71,6 +71,8 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
     this.duration = item.durationMs ? item.durationMs / 1000 : null;
     this.paused = false;
 
+    // Listening starts before loading, so the file can't load before anyone hears of it.
+    let stopWaiting = () => {};
     const loaded = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
@@ -89,12 +91,20 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
         clearTimeout(timer);
         this.events.off('event', onEvent);
       };
+      stopWaiting = cleanup;
       this.events.on('event', onEvent);
     });
+    // It may fail while a command below is still waiting; it's handled at `await loaded`.
+    loaded.catch(() => {});
 
-    await this.command(['set_property', 'pause', false]);
-    const res = (await this.command(['loadfile', item.filePath, 'replace'])) as { playlist_entry_id?: number } | null;
-    if (res?.playlist_entry_id !== undefined) this.entries.set(res.playlist_entry_id, item.id);
+    try {
+      await this.command(['set_property', 'pause', false]);
+      const res = (await this.command(['loadfile', item.filePath, 'replace'])) as { playlist_entry_id?: number } | null;
+      if (res?.playlist_entry_id !== undefined) this.entries.set(res.playlist_entry_id, item.id);
+    } catch (err) {
+      stopWaiting();
+      throw err;
+    }
     await loaded;
   }
 

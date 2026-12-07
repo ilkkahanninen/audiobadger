@@ -132,7 +132,8 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
       }
       if (adShown) this.emit('notice', { itemId: item.id, message: null });
     } catch (err) {
-      if (session === this.session) {
+      // Also when stopped while starting (skipped, say): a play command still on its way would start it.
+      if (session === this.session || this.session === null) {
         this.endSession();
         // Don't let the song start later on its own, e.g. after an ad, on top of whatever plays next.
         await this.command('pause').catch(() => {});

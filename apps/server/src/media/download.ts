@@ -1,32 +1,51 @@
+import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { isIP } from 'node:net';
-import { Readable, Transform } from 'node:stream';
+import { get as httpGet, type IncomingMessage } from 'node:http';
+import { get as httpsGet } from 'node:https';
+import { BlockList, isIP } from 'node:net';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 export class DownloadError extends Error {}
 
-/** True for loopback, private, link-local, CGNAT and other non-public addresses. */
+const LOCAL_ADDRESS = 'Links to local network addresses are not allowed.';
+
+const blocked = new BlockList();
+for (const [net, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 3],
+] as const) {
+  blocked.addSubnet(net, prefix, 'ipv4');
+}
+for (const [net, prefix] of [
+  ['::', 96], // unspecified, loopback and IPv4-compatible addresses
+  ['64:ff9b::', 96], // NAT64
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['fec0::', 10],
+  ['ff00::', 8],
+] as const) {
+  blocked.addSubnet(net, prefix, 'ipv6');
+}
+
+/**
+ * True for loopback, private, link-local, CGNAT and other non-public addresses. IPv4 addresses
+ * written as IPv6 (`::ffff:7f00:1`) count as the IPv4 address they stand for.
+ */
 export function isPrivateAddress(ip: string): boolean {
-  if (isIP(ip) === 6) {
-    const v = ip.toLowerCase();
-    if (v === '::1' || v === '::') return true;
-    if (v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80')) return true;
-    const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    return mapped ? isPrivateAddress(mapped[1]!) : false;
-  }
-  const [a, b] = ip.split('.').map(Number) as [number, number];
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    a >= 224
-  );
+  const family = isIP(ip);
+  if (family === 0) return true;
+  return blocked.check(ip, family === 6 ? 'ipv6' : 'ipv4');
 }
 
 export async function assertPublicHost(url: URL): Promise<void> {
@@ -34,23 +53,51 @@ export async function assertPublicHost(url: URL): Promise<void> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => []);
   if (addresses.length === 0) throw new DownloadError('Could not resolve that address.');
-  if (addresses.some((a) => isPrivateAddress(a.address))) {
-    throw new DownloadError('Links to local network addresses are not allowed.');
-  }
+  if (addresses.some((a) => isPrivateAddress(a.address))) throw new DownloadError(LOCAL_ADDRESS);
 }
 
-/** fetch() that re-checks every redirect hop against the private-address guard. */
-async function safeFetch(input: string, maxRedirects = 5): Promise<Response> {
+/**
+ * Name lookup for downloads: the connection goes to an address that was checked, so a name can't
+ * point somewhere public for assertPublicHost and then at the local network for the download.
+ */
+function publicLookup(
+  hostname: string,
+  options: LookupOptions,
+  callback: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+): void {
+  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err, '');
+    if (addresses.length === 0) return callback(new DownloadError('Could not resolve that address.'), '');
+    if (addresses.some((a) => isPrivateAddress(a.address))) return callback(new DownloadError(LOCAL_ADDRESS), '');
+    if (options.all) return callback(null, addresses);
+    callback(null, addresses[0]!.address, addresses[0]!.family);
+  });
+}
+
+/** One GET request to a public address, without following redirects. */
+function publicGet(url: URL, timeoutMs: number): Promise<IncomingMessage> {
+  const get = url.protocol === 'https:' ? httpsGet : httpGet;
+  return new Promise((resolve, reject) => {
+    const req = get(url, { lookup: publicLookup, signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'AudioBadger' } }, resolve);
+    req.on('error', reject);
+  });
+}
+
+function redirectTarget(res: IncomingMessage): string | null {
+  const status = res.statusCode ?? 0;
+  return status >= 300 && status < 400 && res.headers.location ? res.headers.location : null;
+}
+
+/** GET that re-checks every redirect hop against the private-address guard. */
+async function safeGet(input: string, timeoutMs: number, maxRedirects = 5): Promise<IncomingMessage> {
   let url = new URL(input);
   for (let i = 0; i <= maxRedirects; i++) {
     await assertPublicHost(url);
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
-    const location = res.headers.get('location');
-    if (res.status >= 300 && res.status < 400 && location) {
-      url = new URL(location, url);
-      continue;
-    }
-    return res;
+    const res = await publicGet(url, timeoutMs);
+    const location = redirectTarget(res);
+    if (!location) return res;
+    res.resume();
+    url = new URL(location, url);
   }
   throw new DownloadError('Too many redirects.');
 }
@@ -60,30 +107,31 @@ export async function resolveRedirects(input: string): Promise<string> {
   let url = new URL(input);
   for (let i = 0; i < 5; i++) {
     await assertPublicHost(url);
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-    const location = res.headers.get('location');
-    await res.body?.cancel();
-    if (res.status >= 300 && res.status < 400 && location) {
-      url = new URL(location, url);
-      continue;
-    }
-    break;
+    const res = await publicGet(url, 15_000);
+    const location = redirectTarget(res);
+    res.destroy();
+    if (!location) break;
+    url = new URL(location, url);
   }
   return url.href;
 }
 
 /** Downloads an audio file with a size limit. Rejects non-audio content types. */
 export async function downloadAudioFile(url: string, dest: string, maxBytes: number): Promise<{ contentType: string }> {
-  const res = await safeFetch(url);
-  if (!res.ok || !res.body) throw new DownloadError(`Download failed (HTTP ${res.status}).`);
-  const contentType = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  const res = await safeGet(url, 30_000);
+  const status = res.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    res.destroy();
+    throw new DownloadError(`Download failed (HTTP ${status}).`);
+  }
+  const contentType = (res.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
   if (contentType && !contentType.startsWith('audio/') && contentType !== 'application/octet-stream' && contentType !== 'video/ogg' && contentType !== 'video/webm') {
-    await res.body.cancel();
+    res.destroy();
     throw new DownloadError(`That link is not an audio file (${contentType}).`);
   }
-  const declared = Number(res.headers.get('content-length') ?? 0);
+  const declared = Number(res.headers['content-length'] ?? 0);
   if (declared > maxBytes) {
-    await res.body.cancel();
+    res.destroy();
     throw new DownloadError(`File is too large (max ${Math.round(maxBytes / 1e6)} MB).`);
   }
   let received = 0;
@@ -95,7 +143,7 @@ export async function downloadAudioFile(url: string, dest: string, maxBytes: num
     },
   });
   try {
-    await pipeline(Readable.fromWeb(res.body as never), limiter, createWriteStream(dest));
+    await pipeline(res, limiter, createWriteStream(dest));
   } catch (err) {
     await rm(dest, { force: true });
     throw err instanceof DownloadError ? err : new DownloadError(`Download failed: ${(err as Error).message}`);

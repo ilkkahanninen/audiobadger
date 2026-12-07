@@ -73,7 +73,7 @@
 
 <svelte:window onpointerdown={onPointer} onpointermove={onPointer} />
 
-<div class="display" class:hide-pointer={kiosk || pointerIdle} class:idle={s && !np && upNext.length === 0}>
+<div class="display" class:hide-pointer={kiosk || pointerIdle} class:idle={s && !np && queued.length === 0}>
   <Backdrop src={np?.artworkUrl ?? null} variant="full" />
   {#if !s}
     <p class="starting">Starting…</p>

@@ -209,9 +209,13 @@ export class Store {
       .all(since, limit) as QueueItem[];
   }
 
+  /** A guest's songs that failed since `since`, however long they waited before that. */
   failedItemsForUser(userId: number, since: number): QueueItem[] {
     return this.db
-      .prepare(`${ITEM_SELECT} WHERE user_id = ? AND status = 'failed' AND added_at >= ? ORDER BY added_at DESC`)
+      .prepare(
+        `${ITEM_SELECT} WHERE user_id = ? AND status = 'failed' AND COALESCE(ended_at, added_at) >= ?
+         ORDER BY COALESCE(ended_at, added_at) DESC`,
+      )
       .all(userId, since) as QueueItem[];
   }
 
