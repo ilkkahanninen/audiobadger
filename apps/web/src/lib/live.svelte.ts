@@ -1,3 +1,5 @@
+import { CLOSE_LOGIN_NEEDED, CLOSE_PARTY_OFFLINE } from '@badger/relay/protocol';
+
 /**
  * A self-reconnecting WebSocket that keeps the latest server snapshot in reactive state.
  */
@@ -7,6 +9,8 @@ export class Live<T> {
   /** serverTime - Date.now(), so server timestamps can be compared with the local clock. */
   clockOffset = $state(0);
   kicked = $state(false);
+  /** Over the Internet: the relay is up, but the party's laptop isn't connected to it. */
+  partyOffline = $state(false);
 
   private ws: WebSocket | null = null;
   private retry = 0;
@@ -44,6 +48,7 @@ export class Live<T> {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
+      this.partyOffline = false;
       this.retry = 0;
     };
     ws.onmessage = (ev) => {
@@ -56,9 +61,12 @@ export class Live<T> {
         this.kicked = true;
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.connected = false;
+      // Over the Internet, after the party's password changed: the relay's login page asks for the new one.
+      if (ev.code === CLOSE_LOGIN_NEEDED) return location.reload();
+      if (ev.code === CLOSE_PARTY_OFFLINE) this.partyOffline = true;
       if (this.stopped || this.kicked) return;
       const delay = Math.min(10_000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);

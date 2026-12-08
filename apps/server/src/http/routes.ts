@@ -20,12 +20,14 @@ import {
   voteSchema,
   type Settings,
 } from '@badger/shared';
+import { RELAYED_HEADER } from '@badger/relay/protocol';
 import type { AppConfig } from '../config.ts';
 import { NicknameTakenError, type User } from '../db/store.ts';
 import type { KioskDisplay } from '../display/kiosk.ts';
 import type { GuestListener } from './guest-listener.ts';
 import type { YtDlp } from '../media/ytdlp.ts';
 import type { Party } from '../party.ts';
+import type { RelayClient } from '../relay/relay-client.ts';
 import type { SpotifyDesktopAdapter } from '../playback/adapters/spotify-desktop.ts';
 import { roonImageUrl } from '../playback/adapters/roon.ts';
 import type { TidalDesktopAdapter } from '../playback/adapters/tidal-desktop.ts';
@@ -43,6 +45,7 @@ export interface RouteDeps {
   spotify: SpotifyDesktopAdapter;
   kiosk: KioskDisplay;
   guestListener: GuestListener;
+  relay: Pick<RelayClient, 'unlock'>;
   refreshVolume: () => Promise<void>;
   /** Sets the Mac's volume, or the Roon zone's while songs play through Roon. */
   setVolume: (volume: number) => Promise<void>;
@@ -55,6 +58,8 @@ const idParam = z.object({ id: z.coerce.number().int().positive() });
 
 /** True only for requests made on the laptop itself (also through the dev proxy). */
 export function isLoopback(req: FastifyRequest): boolean {
+  // Guests over the Internet: the relay's requests are made on the laptop, for them.
+  if (isRelayed(req)) return false;
   const loop = (ip: string) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
   if (!loop(req.socket.remoteAddress ?? '')) return false;
   const xff = req.headers['x-forwarded-for'];
@@ -88,6 +93,43 @@ export function isHostRequest(req: FastifyRequest): boolean {
   return origin === undefined || isLoopbackUrl(origin);
 }
 
+/** Came from a guest over the Internet, through the relay (see relay/local-proxy.ts). */
+export function isRelayed(req: FastifyRequest): boolean {
+  return req.headers[RELAYED_HEADER] !== undefined;
+}
+
+/** What guests may use through the relay: METHOD and route pattern. GET allows HEAD too. */
+const RELAYED_ROUTES = new Set([
+  'GET /api/state',
+  'POST /api/join',
+  'POST /api/me/name',
+  'POST /api/queue',
+  'GET /api/search',
+  'POST /api/queue/roon',
+  'GET /api/roon/image/:key',
+  'POST /api/uploads',
+  'POST /api/queue/:id/vote',
+  'DELETE /api/queue/:id',
+  'POST /api/history/:id/add',
+  'DELETE /api/history/:id',
+  'POST /api/skip',
+  'GET /art/:file',
+  'GET /ws',
+]);
+
+/**
+ * Whether a request through the relay may reach the route: the guest API, and the app's own
+ * files and page. Decided by the route the router matched, after it decoded the path, so no way of
+ * writing a path reaches something else. `pattern` is undefined when no route matched.
+ */
+export function relayedAllowed(method: string, pattern: string | undefined): boolean {
+  const m = method === 'HEAD' ? 'GET' : method;
+  // No route: the app's page for client routes like /, or a 404.
+  if (pattern === undefined) return m === 'GET';
+  if (RELAYED_ROUTES.has(`${m} ${pattern}`)) return true;
+  return m === 'GET' && !/^\/(api|ws)(\/|$)/.test(pattern);
+}
+
 export function currentUser(req: FastifyRequest, party: Party): User | null {
   return party.authenticate(req.cookies[COOKIE]);
 }
@@ -101,6 +143,13 @@ function requireUser(req: FastifyRequest, party: Party): User {
 
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { party, config } = deps;
+
+  // Guests over the Internet reach only what guests may use, on every route (also the app's files).
+  app.addHook('onRequest', async (req, reply) => {
+    if (isRelayed(req) && !relayedAllowed(req.method, req.routeOptions.url)) {
+      return reply.status(404).send({ error: 'Not found' });
+    }
+  });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof UserError) return reply.status(err.status).send({ error: err.message });
@@ -235,11 +284,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { ok: true };
   });
 
-  // Public: the join QR code, only for this server's own guest addresses.
+  // Public: the join QR code, only for this server's own guest addresses (and the relay's).
   app.get('/api/display/qr.svg', async (req, reply) => {
     const { url } = z.object({ url: z.string().optional() }).parse(req.query);
     const urls = party.guestUrls();
-    const target = url && urls.includes(url) ? url : urls[0]!;
+    const relayUrl = party.relayJoin()?.joinUrl;
+    const target = url && (urls.includes(url) || url === relayUrl) ? url : urls[0]!;
     const svg = await QRCode.toString(target, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     return reply.type('image/svg+xml').header('cache-control', 'no-cache').send(svg);
   });
@@ -274,6 +324,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     });
     host.post('/api/host/skip', async () => {
       await party.playback.skip();
+      return { ok: true };
+    });
+    // Guests typed too many wrong passwords and the relay paused password logins: the host lifts it.
+    host.post('/api/host/relay/unlock', async () => {
+      deps.relay.unlock();
       return { ok: true };
     });
     host.post('/api/host/volume', async (req) => {

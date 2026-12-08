@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { LogController } from 'fastify';
 import type { WebSocket } from 'ws';
-import type { DisplayServerMessage, HostServerMessage, PlayKind, RoonView, ServerMessage } from '@badger/shared';
+import type { DisplayServerMessage, HostServerMessage, PlayKind, RoonView, ServerMessage, Settings } from '@badger/shared';
 import { loadConfig } from './config.ts';
 import { openDb } from './db/db.ts';
 import { KioskDisplay } from './display/kiosk.ts';
@@ -21,6 +21,7 @@ import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
 import { RoonAdapter, roonImageUrl } from './playback/adapters/roon.ts';
 import type { PlayerAdapter, Players } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
+import { RelayClient, type RelayConfig } from './relay/relay-client.ts';
 import { FillerPicker } from './playback/filler.ts';
 import { getSystemVolume, setSystemVolume } from './platform/macos/system-volume.ts';
 import { QueueService, roonSourceRef, type NativeCheck, type Searchers } from './queue/queue-service.ts';
@@ -119,7 +120,17 @@ const guestListener = new GuestListener(
   { mainPort: config.port, host: config.host, override: config.guestPortOverride },
   log,
 );
-const party = new Party(store, queue, playback, sources, guestListener);
+// Guests over the Internet: their requests come from the relay and are played against the web UI.
+const relay = new RelayClient({ host: config.host, port: config.uiPort }, log);
+const relayConfig = (s: Settings): RelayConfig => ({
+  enabled: s.relayEnabled,
+  host: s.relayHost,
+  key: s.relayKey,
+  password: s.relayPassword,
+  partyName: s.partyName,
+  maxUploadBytes: s.maxUploadMb * 1_000_000,
+});
+const party = new Party(store, queue, playback, sources, guestListener, relay);
 const kiosk = new KioskDisplay(config.dataDir, log);
 void kiosk.refreshScreens();
 
@@ -206,6 +217,7 @@ kiosk.on('changed', scheduleBroadcast);
 // A source coming back can make songs from earlier playable.
 sources.on('changed', () => playback.kick());
 guestListener.on('changed', scheduleBroadcast);
+relay.on('changed', scheduleBroadcast);
 party.on('kicked', (userId) => {
   for (const [ws, id] of guestSockets) {
     if (id === userId) {
@@ -236,10 +248,12 @@ registerRoutes(app, {
   spotify,
   kiosk,
   guestListener,
+  relay,
   refreshVolume,
   setVolume: (v) => (roon.active ? roon.setVolume(v) : setSystemVolume(v)),
   settingsChanged: (patch) => {
     syncRoon();
+    relay.apply(relayConfig(party.settings()));
     if (patch.roonEnabled !== undefined || patch.roonZoneId !== undefined || patch.roonFolder !== undefined) {
       void roonLibrary.check().then(() => sources.refresh());
       void refreshVolume();
@@ -318,6 +332,7 @@ const timers = [
 
 await app.listen({ port: config.port, host: config.host });
 await guestListener.apply(store.getSettings().guestPort);
+relay.apply(relayConfig(store.getSettings()));
 log.info(`Guests: ${party.guestUrls().join('  ')}`);
 log.info(`Host:   http://127.0.0.1:${config.uiPort}/host`);
 log.info(`Data:   ${config.dataDir}`);
@@ -333,6 +348,7 @@ async function shutdown(signal: string): Promise<void> {
   await kiosk.close();
   await playback.dispose();
   await guestListener.close();
+  relay.close();
   await app.close();
   process.exit(0);
 }

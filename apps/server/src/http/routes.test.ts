@@ -2,7 +2,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import type { User } from '../db/store.ts';
-import { COOKIE, registerRoutes, type RouteDeps } from './routes.ts';
+import { COOKIE, registerRoutes, relayedAllowed, type RouteDeps } from './routes.ts';
 
 const bob = { id: 2, nickname: 'Bob', role: 'guest', bannedAt: null } as unknown as User;
 
@@ -68,5 +68,47 @@ describe('host controls', () => {
 
   it('refuse a website whose name points at the laptop', async () => {
     expect(await skip({ host: 'evil.example:8420' })()).toEqual({ status: 403, skipped: false });
+  });
+});
+
+describe('guests over the Internet', () => {
+  const relayed = { 'x-badger-relay': '1', 'x-forwarded-for': '203.0.113.7', host: '127.0.0.1:8420' };
+
+  it('never count as the laptop, even though the relay’s requests come from it', async () => {
+    const { server, skip } = await app();
+    const res = await server.inject({ method: 'POST', url: '/api/host/skip', headers: { ...relayed, origin: 'http://127.0.0.1:8420' } });
+    expect(res.statusCode).toBe(404);
+    expect(skip).not.toHaveBeenCalled();
+  });
+
+  it('reach the guest API', async () => {
+    const { server, join } = await app();
+    expect((await server.inject({ url: '/api/state', headers: relayed })).statusCode).toBe(200);
+    expect((await server.inject({ method: 'HEAD', url: '/api/state', headers: relayed })).statusCode).toBe(200);
+    const res = await server.inject({ method: 'POST', url: '/api/join', headers: relayed, payload: { nickname: 'Bob' } });
+    expect(res.statusCode).toBe(200);
+    expect(join).toHaveBeenCalledWith('Bob');
+  });
+
+  it('don’t reach the party screen’s routes, however the path is written', async () => {
+    const { server } = await app();
+    for (const url of ['/api/display/wifi-qr.svg', '/%61pi/display/wifi-qr.svg', '/api/display/%77ifi-qr.svg', '/api/host/qr?url=http://x']) {
+      const res = await server.inject({ url, headers: relayed });
+      expect(res.statusCode, url).toBe(404);
+    }
+  });
+
+  it('decide by the route the router matched', () => {
+    expect(relayedAllowed('GET', undefined)).toBe(true);
+    expect(relayedAllowed('POST', undefined)).toBe(false);
+    expect(relayedAllowed('GET', '/assets/index-abc.js')).toBe(true);
+    expect(relayedAllowed('GET', '/')).toBe(true);
+    expect(relayedAllowed('GET', '/ws')).toBe(true);
+    expect(relayedAllowed('GET', '/ws/host')).toBe(false);
+    expect(relayedAllowed('GET', '/ws/display')).toBe(false);
+    expect(relayedAllowed('GET', '/api/host/qr')).toBe(false);
+    expect(relayedAllowed('PATCH', '/api/host/settings')).toBe(false);
+    expect(relayedAllowed('POST', '/api/queue/:id/vote')).toBe(true);
+    expect(relayedAllowed('POST', '/assets/index-abc.js')).toBe(false);
   });
 });

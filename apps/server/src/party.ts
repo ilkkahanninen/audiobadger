@@ -10,6 +10,8 @@ import type {
   NowPlayingView,
   PartyStateView,
   QueueItemView,
+  RelayJoinView,
+  RelayStatusView,
   SearchSource,
   Settings,
   UserRole,
@@ -47,6 +49,17 @@ interface BaseState {
 /**
  * Facade the HTTP/WS layer talks to: identity, actions, presence, and the views sent to clients.
  */
+/** The relay, for guests over the Internet (relay/relay-client.ts). */
+export interface RelayPort {
+  status(): RelayStatusView;
+  join(): Omit<RelayJoinView, 'qrUrl'> | null;
+}
+
+const NO_RELAY: RelayPort = {
+  status: () => ({ state: 'off', error: null, failedLogins: 0, lockedUntil: null }),
+  join: () => null,
+};
+
 export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
   /** userId → number of open guest sockets */
   private readonly online = new Map<number, number>();
@@ -57,6 +70,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     readonly playback: PlaybackController,
     readonly sources: SourceMonitor,
     private readonly guestPort: { status(): GuestPortStatus },
+    private readonly relay: RelayPort = NO_RELAY,
   ) {
     super();
     queue.on('changed', () => this.emit('changed'));
@@ -267,13 +281,22 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     return urls.length > 0 ? urls : [url('localhost')];
   }
 
+  /** How guests join over the Internet, while the relay is connected. */
+  relayJoin(qrPath = '/api/display/qr.svg'): RelayJoinView | null {
+    const join = this.relay.join();
+    return join && { ...join, qrUrl: `${qrPath}?url=${encodeURIComponent(join.joinUrl)}` };
+  }
+
   displayState(base: BaseState): DisplayStateView {
     const joinUrls = this.guestUrls();
+    const relay = this.relayJoin();
     return {
       party: withoutHistory(this.forUser(base, null)),
       joinUrl: joinUrls[0]!,
       joinUrls,
-      wifi: wifiView(base.settings),
+      // Over the Internet, guests don't need the Wi-Fi.
+      wifi: relay ? null : wifiView(base.settings),
+      relay,
       serverTime: Date.now(),
     };
   }
@@ -295,6 +318,8 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       guestUrls,
       guestPort: this.guestPort.status(),
       wifi: wifiView(base.settings),
+      relay: this.relay.status(),
+      relayJoin: this.relayJoin('/api/host/qr'),
       party: withoutHistory(this.forUser(base, null)),
       users,
       sources: this.sources.current,

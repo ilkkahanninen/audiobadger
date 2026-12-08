@@ -7,10 +7,11 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "dev": "concurrently -n server,web -c blue,magenta \"npm -w @badger/server run dev\" \"npm -w @badger/web run dev\"",
+    "dev:relay": "RELAY_KEY=${RELAY_KEY:-dev-relay-key-change-me} PORT=${PORT:-8787} TRUST_PROXY_HOPS=0 npm -w @badger/relay run dev",
     "build": "npm -w @badger/web run build",
     "start": "npm run build && npm -w @badger/server run start",
     "test": "vitest run",
-    "typecheck": "tsc -p packages/shared && tsc -p apps/server && npm -w @badger/web run check"
+    "typecheck": "tsc -p packages/shared && tsc -p apps/server && tsc -p apps/relay && npm -w @badger/web run check"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",

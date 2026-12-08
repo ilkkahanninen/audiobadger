@@ -39,6 +39,11 @@
     <h1>You’ve left the party.</h1>
     <p class="muted">The host removed you from this party.</p>
   </main>
+{:else if !s && live.partyOffline}
+  <main class="message">
+    <h1>The party isn’t on right now</h1>
+    <p class="muted">The laptop running the party isn’t connected. This page opens the party when it is.</p>
+  </main>
 {:else if !s}
   <main class="message"><p class="muted">Connecting to the party…</p></main>
 {:else if !s.me}
@@ -57,7 +62,9 @@
   </header>
 
   {#if !live.connected}
-    <p class="offline" role="status">Reconnecting…</p>
+    <p class="offline" role="status">
+      {live.partyOffline ? 'The party’s laptop is offline. Waiting for it…' : 'Reconnecting…'}
+    </p>
   {/if}
 
   <main>

@@ -129,8 +129,35 @@ export interface DisplayStateView {
   /** Default address guests should open; the display may be told to show another one. */
   joinUrl: string;
   joinUrls: string[];
+  /** Hidden while guests join over the Internet: they don't need the Wi-Fi then. */
   wifi: WifiView | null;
+  /** How to join over the Internet, while the relay is connected. */
+  relay: RelayJoinView | null;
   serverTime: number;
+}
+
+/** Joining through the relay (guests over the Internet). Never sent to guests. */
+export interface RelayJoinView {
+  /** The address guests open, like https://party.example.com. */
+  url: string;
+  /** The address as shown: without https://. */
+  host: string;
+  /** What guests type to get in, as the host wrote it. */
+  password: string;
+  /** The address with a key that logs in without the password: what the QR code holds. */
+  joinUrl: string;
+  /** The QR code of joinUrl. */
+  qrUrl: string;
+}
+
+export interface RelayStatusView {
+  /** off: not in use; error: see `error` (it keeps trying unless the settings are incomplete). */
+  state: 'off' | 'connecting' | 'connected' | 'error';
+  error: string | null;
+  /** Wrong passwords guests have typed since AudioBadger connected. */
+  failedLogins: number;
+  /** Password logins are paused until then (ms), after too many wrong passwords. */
+  lockedUntil: number | null;
 }
 
 export type DisplayServerMessage = { type: 'display-state'; state: DisplayStateView };
@@ -206,6 +233,9 @@ export interface HostStateView {
   guestUrls: string[];
   guestPort: GuestPortStatus;
   wifi: WifiView | null;
+  relay: RelayStatusView;
+  /** How to join over the Internet, while the relay is connected. */
+  relayJoin: RelayJoinView | null;
   party: PartyStateView;
   users: HostUserView[];
   sources: SourceHealth[];
@@ -256,6 +286,17 @@ export const settingsSchema = z.object({
   wifiName: z.string().max(32),
   wifiPassword: z.string().max(63),
   wifiSecurity: z.enum(['WPA', 'WEP', 'nopass']),
+  /**
+   * Guests over the Internet, through a relay (apps/relay). Checked when connecting, not here:
+   * a stored value this schema refuses would reset every setting.
+   */
+  relayEnabled: z.boolean(),
+  /** The relay's address, like party.example.com. */
+  relayHost: z.string().trim().max(300),
+  /** The relay's RELAY_KEY. */
+  relayKey: z.string().trim().max(200),
+  /** What guests type to get in; 4 letters is enough, as the relay limits guessing. */
+  relayPassword: z.string().trim().max(40),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -283,6 +324,10 @@ export const DEFAULT_SETTINGS: Settings = {
   wifiName: '',
   wifiPassword: '',
   wifiSecurity: 'WPA',
+  relayEnabled: false,
+  relayHost: '',
+  relayKey: '',
+  relayPassword: '',
 };
 
 // ---- Request bodies ----

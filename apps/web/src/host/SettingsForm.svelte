@@ -1,16 +1,18 @@
 <script lang="ts">
-  import type { GuestPortStatus, RoonView, Settings } from '@badger/shared';
+  import type { GuestPortStatus, RelayStatusView, RoonView, Settings } from '@badger/shared';
   import { api } from '../lib/api';
 
   let {
     settings,
     guestPort,
+    relay,
     roon,
     history,
     onError,
   }: {
     settings: Settings;
     guestPort: GuestPortStatus;
+    relay: RelayStatusView;
     roon: RoonView;
     /** How many songs are done. */
     history: number;
@@ -35,6 +37,30 @@
       return 'WEP passwords are 5 or 13 characters, or 10 or 26 hex digits.';
     return null;
   });
+
+  // The relay can't be used without these; it would only say so after saving.
+  const relayProblem = $derived.by(() => {
+    if (!draft.relayEnabled) return null;
+    if (!draft.relayHost?.trim()) return 'Enter the relay’s address.';
+    if (!draft.relayKey?.trim()) return 'Enter the relay key.';
+    if ((draft.relayPassword?.trim().length ?? 0) < 4) return 'The password for guests needs at least 4 letters.';
+    return null;
+  });
+  const relayStatus = $derived.by(() => {
+    if (relay.state === 'connecting') return 'Connecting to the relay…';
+    if (relay.state === 'error') return relay.error;
+    if (relay.state !== 'connected') return null;
+    const wrong = relay.failedLogins;
+    return `Connected. Guests can join from anywhere.${wrong > 0 ? ` ${wrong} wrong ${wrong === 1 ? 'password has' : 'passwords have'} been typed.` : ''}`;
+  });
+
+  // Letters that can't be mistaken for others (or numbers) on a TV across the room.
+  const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  function newPassword() {
+    const picks = crypto.getRandomValues(new Uint32Array(4));
+    draft.relayPassword = Array.from(picks, (n) => LETTERS[n % LETTERS.length]).join('');
+    editing = true;
+  }
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -136,6 +162,72 @@
       </label>
     {/if}
     {#if wifiProblem}<p class="error problem" role="alert">{wifiProblem}</p>{/if}
+  </fieldset>
+
+  <fieldset>
+    <legend>Guests over the Internet</legend>
+    <p class="help">
+      Lets guests add songs and vote from anywhere, not only on this Wi-Fi, through a relay server on the Internet
+      (the README tells how to set one up). The party screen then shows the relay’s address, QR code and password
+      instead of the Wi-Fi.
+    </p>
+    <label class="row">
+      <span>Use a relay</span>
+      <input
+        type="checkbox"
+        class="switch"
+        bind:checked={draft.relayEnabled}
+        onchange={() => {
+          if (draft.relayEnabled && !draft.relayPassword) newPassword();
+        }}
+      />
+    </label>
+    {#if draft.relayEnabled}
+      <label class="row">
+        <span>Relay address</span>
+        <input
+          type="text"
+          bind:value={draft.relayHost}
+          maxlength="300"
+          placeholder="party.example.com"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </label>
+      <label class="row">
+        <span>Relay key <small>its RELAY_KEY</small></span>
+        <input type="password" bind:value={draft.relayKey} maxlength="200" placeholder="Not set" autocomplete="off" />
+      </label>
+      <div class="row">
+        <label for="relay-password">Password for guests</label>
+        <div class="inline">
+          <input
+            id="relay-password"
+            type="text"
+            class="code"
+            bind:value={draft.relayPassword}
+            maxlength="40"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+          />
+          <button type="button" class="btn btn-small" onclick={newPassword}>New</button>
+        </div>
+      </div>
+      <p class="note">
+        Shown on the party screen. Four letters are enough: the relay stops anyone who keeps guessing. A new password
+        logs out the guests who came over the Internet.
+      </p>
+      {#if relayProblem}
+        <p class="error problem" role="alert">{relayProblem}</p>
+      {:else if !settings.relayEnabled}
+        <p class="note">Save to connect to the relay.</p>
+      {:else if relayStatus}
+        <p class="note" class:error={relay.state === 'error'} role="status">{relayStatus}</p>
+      {/if}
+    {/if}
   </fieldset>
 
   <fieldset>
@@ -301,7 +393,7 @@
   </fieldset>
 
   <div class="save" class:floating={dirty}>
-    <button class="btn btn-primary" disabled={!dirty || !!wifiProblem}>Save settings</button>
+    <button class="btn btn-primary" disabled={!dirty || !!wifiProblem || !!relayProblem}>Save settings</button>
     {#if saved}<span class="saved" role="status">Settings saved.</span>{/if}
   </div>
 </form>
@@ -401,6 +493,18 @@
   .row input[type='text'],
   .row input[type='password'] {
     max-width: 18rem;
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .row input.code {
+    flex: none;
+    width: 8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-weight: 650;
   }
   .row input.country {
     flex: none;

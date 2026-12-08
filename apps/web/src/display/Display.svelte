@@ -114,7 +114,16 @@
 
     <aside class="side">
       <section class="card join" class:with-wifi={!!s.wifi} aria-label="Join the party">
-        {#if s.wifi}
+        {#if s.relay}
+          <!-- Over the Internet: no Wi-Fi needed. The code logs in; others type the password. -->
+          <div class="join-text">
+            <h1>{s.party.partyName}</h1>
+            <p class="lead">Scan to add songs and vote on what plays next.</p>
+            <p class="url">{s.relay.host}</p>
+            <p class="password">Password <span class="code">{s.relay.password.toUpperCase()}</span></p>
+          </div>
+          <div class="qr"><img src={s.relay.qrUrl} alt="" /></div>
+        {:else if s.wifi}
           <!-- Two steps: phones that aren't on the Wi-Fi can't open the party app. -->
           <h1>{s.party.partyName}</h1>
           <div class="steps">
@@ -393,6 +402,17 @@
   .password .secret {
     color: var(--text);
     font-weight: 650;
+  }
+  /* Typed by guests who don't scan: big, and spaced so letters are easy to tell apart. */
+  .password .code {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--text);
+    font-size: 2.5rem;
+    font-weight: 750;
+    letter-spacing: 0.18em;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
   }
   .next {
     flex: 1;

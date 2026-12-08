@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // Runs with Node's type stripping: only syntax that can simply be erased.
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src"]
+}

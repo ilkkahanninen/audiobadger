@@ -13,6 +13,13 @@ export interface AddResponse {
 /** A link was added as a song, or it's an album or playlist to pick songs from. */
 export type SubmitResponse = AddResponse | { collection: CollectionView };
 
+/** Over the Internet, the relay asks for the party's password again: its login page does that. */
+function loginAgain(status: number, data: unknown): boolean {
+  if (status !== 401 || !(data as { relayLogin?: boolean }).relayLogin) return false;
+  location.reload();
+  return true;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -30,6 +37,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
+  if (!res.ok && loginAgain(res.status, data)) return new Promise<T>(() => {});
   if (!res.ok) throw new ApiError((data as { error?: string }).error ?? `Request failed (${res.status})`, res.status);
   return data as T;
 }
@@ -52,6 +60,7 @@ export function uploadFile<T>(url: string, file: File, onProgress: (fraction: nu
       try {
         data = JSON.parse(xhr.responseText);
       } catch {}
+      if (loginAgain(xhr.status, data)) return;
       if (xhr.status >= 200 && xhr.status < 300) resolve(data as T);
       else reject(new ApiError(data.error ?? `Upload failed (${xhr.status})`, xhr.status));
     };

@@ -108,6 +108,79 @@ When a song takes a while to start, the party screen says why under the song's p
 "Copying the song to Roon… 45%" or "Waiting for NAD to start playing". Guests' phones show the
 same.
 
+## Guests over the Internet
+
+Normally guests must be on the laptop's Wi-Fi. With a relay, they can add songs and vote from
+anywhere. The relay is a small server on the Internet. AudioBadger connects out to it, so nothing
+on your network has to be opened, and guests open the relay's address instead of the laptop's.
+
+The relay holds none of the app itself. AudioBadger sends it the pages, files and cover art, and
+the relay keeps them only while AudioBadger is connected. So updating AudioBadger doesn't mean
+updating the relay: that's needed only when the two can no longer understand each other, and the
+host page says so. Uploads stream through the relay to the laptop.
+
+**Guests' view.** The party screen shows the relay's address, its QR code and a short password
+(4 letters is enough) instead of the Wi-Fi. Scanning the code logs in at once. Typing the address
+asks for the password first. Nothing reaches the laptop before that. Host controls and the party
+screen can't be reached through the relay at all. Guests on the Wi-Fi can still use the laptop's
+own address.
+
+**Guessing the password.** After 5 wrong tries from one address, it has to wait a minute, and each
+further wrong try doubles the wait, up to an hour. After 20 wrong passwords from everyone within
+10 minutes, the relay stops taking passwords for 10 minutes. The QR code, and guests who are
+already in, keep working meanwhile. The host page shows how many wrong passwords were typed, with a
+button to allow logins again. A new password logs out the guests who came over the Internet.
+
+### Running a relay
+
+The relay is in `apps/relay` and needs only Node 24 or Docker. Give it a secret key of at least 16
+characters (`openssl rand -base64 24` makes one):
+
+```sh
+docker build -t audiobadger-relay apps/relay
+docker run -p 8080:8080 -e RELAY_KEY=… audiobadger-relay
+```
+
+Run it on a platform that provides HTTPS and WebSockets, like Fly.io, Render or Railway. The relay
+speaks plain HTTP behind the platform's proxy. For example, on Fly.io from `apps/relay`:
+
+```sh
+fly launch --no-deploy --internal-port 8080
+fly secrets set RELAY_KEY=…
+fly deploy --ha=false
+```
+
+In the `fly.toml` it makes, set `auto_stop_machines = 'off'` and `min_machines_running = 1` before
+deploying, so the relay stays up while nobody is using it.
+
+Settings, as environment variables:
+
+| Variable | Default | |
+|---|---|---|
+| `RELAY_KEY` | (required) | The secret AudioBadger proves itself with. |
+| `PORT` | 8080 | |
+| `TRUST_PROXY_HOPS` | 1 | How many proxies in front of the relay add guests' addresses to `X-Forwarded-For`. Use 0 when nothing is in front of it. The guessing limits use these addresses. |
+| `CACHE_MB` | 32 | Memory for the app's files and cover art. |
+
+Things to check on the platform:
+
+- Run exactly **one** instance, always on: no autoscaling, and no scaling to zero. AudioBadger
+  connects to one instance, and guests on another wouldn't find the party.
+- The proxy must pass WebSockets and keep idle ones open for at least 30 seconds.
+- Uploads go through the proxy: its request size limit caps them (Cloudflare's is 100 MB on its
+  free plan). The relay itself takes uploads up to **Largest upload** in Settings.
+- Proxies that close a request when the first byte of the answer takes over 30 seconds (Heroku
+  does) can cut off slow requests.
+
+Then in AudioBadger's Settings, under **Guests over the Internet**, turn on **Use a relay**, and
+enter the relay's address (like `party.example.com`), its key and a password for guests. Another
+AudioBadger connecting with the same key takes the relay over. The first stays off until its
+settings are saved again.
+
+To try it on one machine, run `npm run dev:relay` and use `http://localhost:8787` as the address
+(plain `http://` works only for addresses on this machine or the local network) and
+`dev-relay-key-change-me` as the key.
+
 ## How each source plays
 
 | Link | Played by | Private? |
@@ -225,6 +298,7 @@ Instead, the host's own logged-in desktop apps play the music. See `docs/spikes.
 packages/shared   Types and the link parser used by both server and UI
 apps/server       Fastify server: queue, voting, playback adapters (mpv, Spotify, TIDAL, Roon), yt-dlp
 apps/web          Svelte UI: guest view (/), host view (/host), party screen (/display)
+apps/relay        Relay for guests over the Internet: runs on its own, on a server
 docs/spikes.md    Findings from the playback experiments
 ```
 

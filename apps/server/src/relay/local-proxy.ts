@@ -1,0 +1,259 @@
+import { request, type ClientRequest, type IncomingMessage } from 'node:http';
+import { isIP } from 'node:net';
+import WebSocket, { type RawData } from 'ws';
+import * as P from '@badger/relay/protocol';
+
+/** The relay's side of the link, as the proxy needs it. */
+export interface Link {
+  send(msg: P.AgentMessage): void;
+  sendFrame(kind: P.FrameKind, id: number, payload: Uint8Array): void;
+  /** Bytes waiting to go to the relay. */
+  bufferedAmount(): number;
+  /** Stop or restart reading from the relay (while AudioBadger can't take an upload fast enough). */
+  pause(): void;
+  resume(): void;
+}
+
+export interface LocalTarget {
+  /** Where AudioBadger's web UI listens: its own server, or Vite's while developing. */
+  host: string;
+  port: number;
+}
+
+/** A response waits while this much is queued for the relay. */
+const HIGH_WATER = 1024 * 1024;
+/** An upload AudioBadger stops reading for this long is given up, so it can't hold up everyone else. */
+const STALL_MS = 30_000;
+
+interface HttpStream {
+  kind: 'http';
+  req: ClientRequest;
+  res: IncomingMessage | null;
+  stall: NodeJS.Timeout | null;
+}
+
+interface WsStream {
+  kind: 'ws';
+  ws: WebSocket;
+}
+
+/**
+ * Plays guests' requests and WebSockets from the relay against AudioBadger's own server, as if a
+ * guest on the Wi-Fi had made them, and sends the answers back. Each is marked as relayed, so the
+ * server never takes them for the laptop itself, and lets them reach only what guests may use (see
+ * relayGuard in routes.ts).
+ */
+export class LocalProxy {
+  private readonly streams = new Map<number, HttpStream | WsStream>();
+  private readonly stalled = new Set<number>();
+  private readonly hostHeader: string;
+  private readonly target: LocalTarget;
+  private readonly link: Link;
+
+  constructor(target: LocalTarget, link: Link) {
+    this.target = { host: localHost(target.host), port: target.port };
+    this.link = link;
+    this.hostHeader = `${isIP(this.target.host) === 6 ? `[${this.target.host}]` : this.target.host}:${target.port}`;
+  }
+
+  handle(msg: P.RelayMessage): void {
+    switch (msg.type) {
+      case 'req':
+        return this.open(msg);
+      case 'end': {
+        const s = this.streams.get(msg.id);
+        if (s?.kind === 'http') s.req.end();
+        return;
+      }
+      case 'abort':
+        return this.drop(msg.id);
+      case 'ws-open':
+        return this.openWs(msg);
+      case 'ws-close': {
+        const s = this.streams.get(msg.id);
+        if (s?.kind !== 'ws') return;
+        this.streams.delete(msg.id);
+        const code = P.sendableCloseCode(msg.code);
+        if (s.ws.readyState === WebSocket.CONNECTING) s.ws.terminate();
+        else if (code === undefined) s.ws.close();
+        else s.ws.close(code, P.closeReason(msg.reason));
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  frame(kind: P.FrameKind, id: number, payload: Uint8Array): void {
+    const s = this.streams.get(id);
+    if (!s) return;
+    if (s.kind === 'http' && kind === P.FRAME_BODY) {
+      if (s.req.write(payload)) return;
+      // AudioBadger reads uploads more slowly than they arrive: stop reading from the relay meanwhile.
+      this.stalled.add(id);
+      this.link.pause();
+      s.stall = setTimeout(() => {
+        this.unstall(id);
+        this.drop(id);
+        this.link.send({ type: 'abort', id });
+      }, STALL_MS);
+      s.req.once('drain', () => {
+        if (s.stall) clearTimeout(s.stall);
+        s.stall = null;
+        this.unstall(id);
+      });
+    } else if (s.kind === 'ws' && kind !== P.FRAME_BODY && s.ws.readyState === WebSocket.OPEN) {
+      s.ws.send(payload, { binary: kind === P.FRAME_WS_BINARY });
+    }
+  }
+
+  /** The link to the relay is gone: so are its streams. */
+  closeAll(): void {
+    for (const id of [...this.streams.keys()]) this.drop(id);
+    this.stalled.clear();
+  }
+
+  get size(): number {
+    return this.streams.size;
+  }
+
+  private open(msg: Extract<P.RelayMessage, { type: 'req' }>): void {
+    const { id } = msg;
+    const path = P.canonicalPath(msg.path);
+    if (!path) return this.fail(id, 400, 'Bad request.');
+    const req = request({
+      host: this.target.host,
+      port: this.target.port,
+      method: msg.method,
+      path,
+      headers: { ...P.pickHeaders(msg.headers, P.REQUEST_HEADERS), ...this.marks(msg.clientIp) },
+    });
+    const s: HttpStream = { kind: 'http', req, res: null, stall: null };
+    this.streams.set(id, s);
+
+    req.on('response', (res) => {
+      if (this.streams.get(id) !== s) return void res.destroy();
+      s.res = res;
+      const cacheControl = String(res.headers['cache-control'] ?? '');
+      const cache = msg.method === 'GET' && res.statusCode === 200 && /\bpublic\b/.test(cacheControl) && !res.headers['set-cookie'];
+      this.link.send({ type: 'res', id, status: res.statusCode ?? 502, headers: P.pickHeaders(res.headers, P.RESPONSE_HEADERS), cache });
+      res.on('data', (chunk: Buffer) => {
+        this.link.sendFrame(P.FRAME_BODY, id, chunk);
+        if (this.link.bufferedAmount() > HIGH_WATER) {
+          res.pause();
+          this.whenDrained(id, () => res.resume());
+        }
+      });
+      res.on('end', () => {
+        if (this.streams.get(id) !== s) return;
+        this.forget(id);
+        this.link.send({ type: 'end', id });
+      });
+      res.on('error', () => {});
+      res.on('close', () => {
+        if (this.streams.get(id) !== s) return;
+        // Closed before the end: the answer broke off.
+        this.forget(id);
+        this.link.send({ type: 'abort', id });
+      });
+    });
+    req.on('error', () => {
+      if (this.streams.get(id) !== s) return;
+      if (s.res) {
+        this.forget(id);
+        this.link.send({ type: 'abort', id });
+      } else {
+        this.forget(id);
+        this.fail(id, 502, 'The party couldn’t answer.');
+      }
+    });
+  }
+
+  private openWs(msg: Extract<P.RelayMessage, { type: 'ws-open' }>): void {
+    const { id } = msg;
+    const path = P.canonicalPath(msg.path);
+    if (!path) return this.link.send({ type: 'ws-close', id, code: 1008 });
+    const ws = new WebSocket(`ws://${this.hostHeader}${path}`, {
+      headers: { ...P.pickHeaders(msg.headers, P.WEBSOCKET_HEADERS), ...this.marks(msg.clientIp) },
+      perMessageDeflate: false,
+      handshakeTimeout: 10_000,
+    });
+    const s: WsStream = { kind: 'ws', ws };
+    this.streams.set(id, s);
+    ws.on('error', () => {});
+    ws.on('open', () => {
+      if (this.streams.get(id) === s) this.link.send({ type: 'ws-ready', id });
+    });
+    ws.on('message', (data: RawData, binary: boolean) => {
+      if (this.streams.get(id) === s) this.link.sendFrame(binary ? P.FRAME_WS_BINARY : P.FRAME_WS_TEXT, id, toBuffer(data));
+    });
+    ws.on('close', (code, reason) => {
+      if (this.streams.get(id) !== s) return;
+      this.streams.delete(id);
+      this.link.send({ type: 'ws-close', id, code: P.sendableCloseCode(code), reason: reason.toString() });
+    });
+  }
+
+  /**
+   * What tells AudioBadger the request came through the relay, and from whom. The address is only
+   * informative: the marker is what keeps relayed requests away from the host controls.
+   */
+  private marks(clientIp: string): Record<string, string> {
+    const ip = isIP(clientIp) && !isLoopbackIp(clientIp) ? clientIp : '0.0.0.0';
+    return { host: this.hostHeader, 'x-forwarded-for': ip, [P.RELAYED_HEADER]: '1' };
+  }
+
+  private fail(id: number, status: number, error: string): void {
+    this.link.send({ type: 'res', id, status, headers: { 'content-type': 'application/json; charset=utf-8' }, cache: false });
+    this.link.sendFrame(P.FRAME_BODY, id, Buffer.from(JSON.stringify({ error })));
+    this.link.send({ type: 'end', id });
+  }
+
+  private drop(id: number): void {
+    const s = this.streams.get(id);
+    if (!s) return;
+    this.forget(id);
+    if (s.kind === 'http') {
+      s.req.destroy();
+      s.res?.destroy();
+    } else s.ws.terminate();
+  }
+
+  private forget(id: number): void {
+    const s = this.streams.get(id);
+    if (s?.kind === 'http' && s.stall) {
+      clearTimeout(s.stall);
+      s.stall = null;
+    }
+    this.streams.delete(id);
+    this.unstall(id);
+  }
+
+  private unstall(id: number): void {
+    if (this.stalled.delete(id) && this.stalled.size === 0) this.link.resume();
+  }
+
+  private whenDrained(id: number, resume: () => void): void {
+    const check = () => {
+      if (!this.streams.has(id)) return;
+      if (this.link.bufferedAmount() <= HIGH_WATER / 2) resume();
+      else setTimeout(check, 10);
+    };
+    setTimeout(check, 10);
+  }
+}
+
+/** Where to reach a server listening on `host`: on every address means this machine too. */
+function localHost(host: string): string {
+  return host === '' || host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+}
+
+function isLoopbackIp(ip: string): boolean {
+  return ip.startsWith('127.') || ip === '::1' || ip.startsWith('::ffff:127.');
+}
+
+function toBuffer(data: RawData): Buffer {
+  if (Buffer.isBuffer(data)) return data;
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.from(data);
+}

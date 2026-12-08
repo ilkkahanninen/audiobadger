@@ -24,7 +24,8 @@
   let volumeDraft = $state<number | null>(null);
   let screenId = $state<number | null>(null);
   let opening = $state(false);
-  let showWifi = $state(false);
+  type JoinView = 'internet' | 'app' | 'wifi';
+  let chosenJoinView = $state<JoinView | null>(null);
 
   const s = $derived(live.state);
   // The chosen address, unless it's gone (a network change, or a new guest port).
@@ -45,6 +46,18 @@
   const queueMs = $derived(s ? s.party.queue.reduce((sum, q) => sum + (q.durationMs ?? 0), 0) : 0);
   const online = $derived(s ? s.users.filter((u) => u.online).length : 0);
   const problems = $derived(s ? s.sources.filter((x) => !x.ok && !x.disabled).length : 0);
+  // Which QR code the join box shows: over the Internet first while the relay is connected.
+  const joinViews = $derived.by(() => {
+    const views: { id: JoinView; label: string }[] = [];
+    if (s?.relayJoin) views.push({ id: 'internet', label: 'Internet' });
+    views.push({ id: 'app', label: 'Party app' });
+    if (s?.wifi) views.push({ id: 'wifi', label: 'Wi-Fi' });
+    return views;
+  });
+  const joinView = $derived(joinViews.find((v) => v.id === chosenJoinView)?.id ?? joinViews[0]!.id);
+  const loginsPausedUntil = $derived(
+    s?.relay.lockedUntil ? new Date(s.relay.lockedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null,
+  );
 
   const NAV: { id: Tab; label: string; icon: IconName }[] = [
     { id: 'queue', label: 'Queue', icon: 'queue' },
@@ -108,17 +121,21 @@
       <section class="join" aria-labelledby="join-heading">
         <p class="eyebrow">Scan to join</p>
         <h1 id="join-heading">{s.party.partyName}</h1>
-        {#if s.wifi}
+        {#if joinViews.length > 1}
           <div class="seg" role="group" aria-label="QR code to show">
-            <button type="button" class:on={!showWifi} aria-pressed={!showWifi} onclick={() => (showWifi = false)}>
-              Party app
-            </button>
-            <button type="button" class:on={showWifi} aria-pressed={showWifi} onclick={() => (showWifi = true)}>
-              Wi-Fi
-            </button>
+            {#each joinViews as v (v.id)}
+              <button type="button" class:on={joinView === v.id} aria-pressed={joinView === v.id} onclick={() => (chosenJoinView = v.id)}>
+                {v.label}
+              </button>
+            {/each}
           </div>
         {/if}
-        {#if s.wifi && showWifi}
+        {#if s.relayJoin && joinView === 'internet'}
+          <div class="qr"><img src={s.relayJoin.qrUrl} alt="QR code for joining over the Internet at {s.relayJoin.host}" /></div>
+          <p class="url">{s.relayJoin.host}</p>
+          <p class="hint">Password <span class="secret password">{s.relayJoin.password.toUpperCase()}</span></p>
+          <p class="hint optional">Works from anywhere. The QR code logs in without the password.</p>
+        {:else if s.wifi && joinView === 'wifi'}
           <div class="qr"><img src={s.wifi.qrUrl} alt="QR code for joining the Wi-Fi network {s.wifi.name}" /></div>
           <p class="url">{s.wifi.name}</p>
           {#if s.wifi.password}<p class="hint">Password <span class="secret password">{s.wifi.password}</span></p>{/if}
@@ -225,6 +242,18 @@
         {#if !live.connected}<Notice tone="warning">Connection to the server lost. Reconnecting…</Notice>{/if}
         {#if s.playback.alert}<Notice>{s.playback.alert}</Notice>{/if}
         {#if s.guestPort.error && tab !== 'settings'}<Notice tone="warning">{s.guestPort.error}</Notice>{/if}
+        {#if s.relay.state === 'error' && tab !== 'settings'}
+          <Notice tone="warning">Guests can’t join over the Internet. {s.relay.error}</Notice>
+        {/if}
+        {#if loginsPausedUntil}
+          <Notice tone="warning">
+            Too many wrong passwords were typed, so the relay stops taking passwords until {loginsPausedUntil}. Someone
+            may be guessing it. The QR code still works, and guests who are in stay in.
+            {#snippet action()}
+              <button class="btn btn-small" onclick={() => act(() => api.post('/api/host/relay/unlock'))}>Allow logins again</button>
+            {/snippet}
+          </Notice>
+        {/if}
         {#if error}<Notice tone="error" role="alert">{error}</Notice>{/if}
 
         {#if tab === 'queue'}
@@ -299,6 +328,7 @@
           <div class="section"><SettingsForm
                 settings={s.settings}
                 guestPort={s.guestPort}
+                relay={s.relay}
                 roon={s.roon}
                 history={s.history}
                 onError={(m) => (error = m)}
