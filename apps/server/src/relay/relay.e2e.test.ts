@@ -349,3 +349,69 @@ describe('relayAddress', () => {
     expect(relayAddress('')).toHaveProperty('error');
   });
 });
+
+describe('a hostile relay', () => {
+  it('can’t take AudioBadger down with what it sends', async () => {
+    const local = await startLocal();
+    const fake = createServer();
+    const wss = new WebSocketServer({ server: fake });
+    const fromLaptop: unknown[] = [];
+    let relaySocket: WebSocket | null = null;
+    wss.on('connection', (ws) => {
+      relaySocket = ws;
+      ws.on('message', (data, binary) => {
+        if (!binary) fromLaptop.push(JSON.parse(data.toString()));
+      });
+    });
+    await listen(fake);
+    const client = new RelayClient({ host: '127.0.0.1', port: local.port }, silent, { retryMs: 20 });
+    try {
+      client.apply({
+        enabled: true,
+        host: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
+        key: KEY,
+        password: 'abcd',
+        partyName: 'Party',
+        maxUploadBytes: 1_000_000,
+      });
+      await until(() => fromLaptop.length === 1);
+      const send = (msg: unknown) => relaySocket!.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      send({ type: 'welcome' });
+      await until(() => client.status().state === 'connected');
+
+      for (const msg of [
+        'null',
+        '42',
+        '[]',
+        '{"type":"req"}',
+        { type: 'req', id: 1, method: 'BAD METHOD', path: '/', headers: {}, clientIp: '1.2.3.4' },
+        { type: 'req', id: 2, method: 'GET', path: '/', headers: { 'user-agent': 'a\r\nb' }, clientIp: '1.2.3.4' },
+        { type: 'ws-open', id: 3, path: '/ws', headers: { cookie: 'a\r\nb' }, clientIp: '1.2.3.4' },
+        { type: 'stats', failedLogins: 'many', lockedUntil: 'soon' },
+      ]) {
+        send(msg);
+      }
+      relaySocket!.send(Buffer.from([9, 9]), { binary: true });
+      // It still answers a proper request afterwards.
+      send({ type: 'req', id: 4, method: 'GET', path: '/api/state', headers: {}, clientIp: '1.2.3.4' });
+      send({ type: 'end', id: 4 });
+      await until(() => fromLaptop.some((m) => (m as { type: string; id: number }).type === 'end' && (m as { id: number }).id === 4));
+
+      const answers = fromLaptop.filter((m): m is { type: 'res'; id: number; status: number } => (m as { type: string }).type === 'res');
+      expect(answers.map((m) => [m.id, m.status])).toEqual([
+        [1, 400],
+        [2, 400],
+        [4, 200],
+      ]);
+      expect(fromLaptop).toContainEqual({ type: 'ws-close', id: 3, code: 1008 });
+      expect(client.status()).toMatchObject({ state: 'connected', failedLogins: 0, lockedUntil: null });
+    } finally {
+      client.close();
+      wss.close();
+      fake.closeAllConnections();
+      await new Promise((r) => fake.close(r));
+      local.wss.close();
+      await new Promise((r) => local.server.close(r));
+    }
+  });
+});

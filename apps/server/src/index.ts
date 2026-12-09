@@ -21,6 +21,7 @@ import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
 import { RoonAdapter, roonImageUrl } from './playback/adapters/roon.ts';
 import type { PlayerAdapter, Players } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
+import { relayTarget } from './relay/local-proxy.ts';
 import { RelayClient, type RelayConfig } from './relay/relay-client.ts';
 import { FillerPicker } from './playback/filler.ts';
 import { getSystemVolume, setSystemVolume } from './platform/macos/system-volume.ts';
@@ -120,8 +121,8 @@ const guestListener = new GuestListener(
   { mainPort: config.port, host: config.host, override: config.guestPortOverride },
   log,
 );
-// Guests over the Internet: their requests come from the relay and are played against the web UI.
-const relay = new RelayClient({ host: config.host, port: config.uiPort }, log);
+// Guests over the Internet: their requests come from the relay and are played against this server.
+const relay = new RelayClient(relayTarget(config), log);
 const relayConfig = (s: Settings): RelayConfig => ({
   enabled: s.relayEnabled,
   host: s.relayHost,
@@ -333,6 +334,9 @@ const timers = [
 await app.listen({ port: config.port, host: config.host });
 await guestListener.apply(store.getSettings().guestPort);
 relay.apply(relayConfig(store.getSettings()));
+if (!hasWebBuild && store.getSettings().relayEnabled) {
+  log.warn('Guests over the Internet get the app only once it’s built: run `npm run build`.');
+}
 log.info(`Guests: ${party.guestUrls().join('  ')}`);
 log.info(`Host:   http://127.0.0.1:${config.uiPort}/host`);
 log.info(`Data:   ${config.dataDir}`);

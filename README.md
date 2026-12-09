@@ -179,7 +179,9 @@ settings are saved again.
 
 To try it on one machine, run `npm run dev:relay` and use `http://localhost:8787` as the address
 (plain `http://` works only for addresses on this machine or the local network) and
-`dev-relay-key-change-me` as the key.
+`dev-relay-key-change-me` as the key. Guests over the relay always get the built app, also while
+developing with `npm run dev` (Vite's dev server is never reachable through the relay), so run
+`npm run build` first.
 
 ## How each source plays
 

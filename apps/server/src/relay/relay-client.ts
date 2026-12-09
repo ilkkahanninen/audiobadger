@@ -175,25 +175,12 @@ export class RelayClient extends EventEmitter<{ changed: [] }> {
     ws.on('pong', () => (alive = true));
     ws.on('message', (data: RawData, binary: boolean) => {
       alive = true;
-      if (binary) {
-        const frame = P.decodeFrame(toBuffer(data));
-        if (frame) proxy.frame(frame.kind, frame.id, frame.payload);
-        return;
-      }
-      let msg: P.RelayMessage;
+      // The relay is someone else's server: nothing it sends may take the party down.
       try {
-        msg = JSON.parse(toBuffer(data).toString('utf8')) as P.RelayMessage;
-      } catch {
-        return;
+        this.onMessage(proxy, address.url, data, binary);
+      } catch (err) {
+        this.log.warn(`Relay: ignored a message AudioBadger couldn’t use (${(err as Error).message})`);
       }
-      if (msg.type === 'welcome') {
-        this.welcomed = true;
-        this.attempt = 0;
-        this.log.info(`Guests can join over the Internet at ${address.url}`);
-        this.set({ ...OFF, state: 'connected' });
-      } else if (msg.type === 'stats') {
-        this.set({ ...this.current, failedLogins: msg.failedLogins, lockedUntil: msg.lockedUntil });
-      } else proxy.handle(msg);
     });
     ws.on('error', (err) => (lastError = describeError(err, address.url)));
     ws.on('close', (code, reason) => {
@@ -214,6 +201,31 @@ export class RelayClient extends EventEmitter<{ changed: [] }> {
       this.set({ ...OFF, state: 'error', error });
       if (wait !== null) this.retryTimer = setTimeout(() => this.connect(), wait);
     });
+  }
+
+  private onMessage(proxy: LocalProxy, url: string, data: RawData, binary: boolean): void {
+    if (binary) {
+      const frame = P.decodeFrame(toBuffer(data));
+      if (frame) proxy.frame(frame.kind, frame.id, frame.payload);
+      return;
+    }
+    let msg: P.RelayMessage;
+    try {
+      msg = JSON.parse(toBuffer(data).toString('utf8')) as P.RelayMessage;
+    } catch {
+      return;
+    }
+    if (typeof msg !== 'object' || msg === null) return;
+    if (msg.type === 'welcome') {
+      this.welcomed = true;
+      this.attempt = 0;
+      this.log.info(`Guests can join over the Internet at ${url}`);
+      this.set({ ...OFF, state: 'connected' });
+    } else if (msg.type === 'stats') {
+      const failedLogins = Number.isSafeInteger(msg.failedLogins) ? Math.max(0, msg.failedLogins) : 0;
+      const lockedUntil = Number.isFinite(msg.lockedUntil) ? msg.lockedUntil : null;
+      this.set({ ...this.current, failedLogins, lockedUntil });
+    } else proxy.handle(msg);
   }
 
   private info(): P.PartyInfo {

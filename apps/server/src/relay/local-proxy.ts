@@ -15,15 +15,34 @@ export interface Link {
 }
 
 export interface LocalTarget {
-  /** Where AudioBadger's web UI listens: its own server, or Vite's while developing. */
   host: string;
   port: number;
+}
+
+/**
+ * Where relayed requests go: AudioBadger's own server, always. Never Vite's dev server (the UI
+ * port while developing): it answers by itself, without the checks in routes.ts, and serves any
+ * file of the project.
+ */
+export function relayTarget(config: { host: string; port: number }): LocalTarget {
+  return { host: config.host, port: config.port };
+}
+
+export interface LocalProxyOptions {
+  /** Requests and sockets open at once; more are turned away. */
+  maxStreams?: number;
 }
 
 /** A response waits while this much is queued for the relay. */
 const HIGH_WATER = 1024 * 1024;
 /** An upload AudioBadger stops reading for this long is given up, so it can't hold up everyone else. */
 const STALL_MS = 30_000;
+/** Plenty for a party: each guest keeps one socket open, and makes a few short requests. */
+const MAX_STREAMS = 1000;
+/** The methods guests' requests use; the relay passes on no others. */
+const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+/** Characters Node accepts in a header value; anything else would make it throw. */
+const BAD_HEADER_VALUE = /[^\t\x20-\x7e\x80-\xff]/;
 
 interface HttpStream {
   kind: 'http';
@@ -41,7 +60,10 @@ interface WsStream {
  * Plays guests' requests and WebSockets from the relay against AudioBadger's own server, as if a
  * guest on the Wi-Fi had made them, and sends the answers back. Each is marked as relayed, so the
  * server never takes them for the laptop itself, and lets them reach only what guests may use (see
- * relayGuard in routes.ts).
+ * relayedAllowed in routes.ts).
+ *
+ * The relay is someone else's server, so its messages are checked here: whatever it sends, it
+ * can't crash AudioBadger, reach anything but AudioBadger's own server, or open endless requests.
  */
 export class LocalProxy {
   private readonly streams = new Map<number, HttpStream | WsStream>();
@@ -49,14 +71,17 @@ export class LocalProxy {
   private readonly hostHeader: string;
   private readonly target: LocalTarget;
   private readonly link: Link;
+  private readonly maxStreams: number;
 
-  constructor(target: LocalTarget, link: Link) {
+  constructor(target: LocalTarget, link: Link, options: LocalProxyOptions = {}) {
     this.target = { host: localHost(target.host), port: target.port };
     this.link = link;
+    this.maxStreams = options.maxStreams ?? MAX_STREAMS;
     this.hostHeader = `${isIP(this.target.host) === 6 ? `[${this.target.host}]` : this.target.host}:${target.port}`;
   }
 
   handle(msg: P.RelayMessage): void {
+    if (!isStreamId((msg as { id?: unknown }).id)) return;
     switch (msg.type) {
       case 'req':
         return this.open(msg);
@@ -88,7 +113,7 @@ export class LocalProxy {
     const s = this.streams.get(id);
     if (!s) return;
     if (s.kind === 'http' && kind === P.FRAME_BODY) {
-      if (s.req.write(payload)) return;
+      if (s.req.write(payload) || s.stall) return;
       // AudioBadger reads uploads more slowly than they arrive: stop reading from the relay meanwhile.
       this.stalled.add(id);
       this.link.pause();
@@ -103,6 +128,11 @@ export class LocalProxy {
         this.unstall(id);
       });
     } else if (s.kind === 'ws' && kind !== P.FRAME_BODY && s.ws.readyState === WebSocket.OPEN) {
+      // AudioBadger isn't reading what this socket sends: end it rather than keep it all in memory.
+      if (s.ws.bufferedAmount > HIGH_WATER) {
+        this.drop(id);
+        return this.link.send({ type: 'ws-close', id, code: 1013 });
+      }
       s.ws.send(payload, { binary: kind === P.FRAME_WS_BINARY });
     }
   }
@@ -119,15 +149,23 @@ export class LocalProxy {
 
   private open(msg: Extract<P.RelayMessage, { type: 'req' }>): void {
     const { id } = msg;
-    const path = P.canonicalPath(msg.path);
-    if (!path) return this.fail(id, 400, 'Bad request.');
-    const req = request({
-      host: this.target.host,
-      port: this.target.port,
-      method: msg.method,
-      path,
-      headers: { ...P.pickHeaders(msg.headers, P.REQUEST_HEADERS), ...this.marks(msg.clientIp) },
-    });
+    if (this.streams.has(id)) return;
+    if (this.streams.size >= this.maxStreams) return this.fail(id, 503, 'The party is busy. Try again in a moment.');
+    const path = typeof msg.path === 'string' ? P.canonicalPath(msg.path) : null;
+    const headers = safeHeaders(msg.headers, P.REQUEST_HEADERS);
+    if (!path || !headers || typeof msg.method !== 'string' || !METHODS.has(msg.method)) return this.fail(id, 400, 'Bad request.');
+    let req: ClientRequest;
+    try {
+      req = request({
+        host: this.target.host,
+        port: this.target.port,
+        method: msg.method,
+        path,
+        headers: { ...headers, ...this.marks(msg.clientIp) },
+      });
+    } catch {
+      return this.fail(id, 400, 'Bad request.');
+    }
     const s: HttpStream = { kind: 'http', req, res: null, stall: null };
     this.streams.set(id, s);
 
@@ -171,13 +209,23 @@ export class LocalProxy {
 
   private openWs(msg: Extract<P.RelayMessage, { type: 'ws-open' }>): void {
     const { id } = msg;
-    const path = P.canonicalPath(msg.path);
-    if (!path) return this.link.send({ type: 'ws-close', id, code: 1008 });
-    const ws = new WebSocket(`ws://${this.hostHeader}${path}`, {
-      headers: { ...P.pickHeaders(msg.headers, P.WEBSOCKET_HEADERS), ...this.marks(msg.clientIp) },
-      perMessageDeflate: false,
-      handshakeTimeout: 10_000,
-    });
+    if (this.streams.has(id)) return;
+    if (this.streams.size >= this.maxStreams) return this.link.send({ type: 'ws-close', id, code: 1013 });
+    const path = typeof msg.path === 'string' ? P.canonicalPath(msg.path) : null;
+    const headers = safeHeaders(msg.headers, P.WEBSOCKET_HEADERS);
+    if (!path || !headers) return this.link.send({ type: 'ws-close', id, code: 1008 });
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`ws://${this.hostHeader}${path}`, {
+        headers: { ...headers, ...this.marks(msg.clientIp) },
+        perMessageDeflate: false,
+        handshakeTimeout: 10_000,
+        // Guests' messages are small; the relay already refuses larger ones.
+        maxPayload: 1024 * 1024,
+      });
+    } catch {
+      return this.link.send({ type: 'ws-close', id, code: 1008 });
+    }
     const s: WsStream = { kind: 'ws', ws };
     this.streams.set(id, s);
     ws.on('error', () => {});
@@ -198,8 +246,8 @@ export class LocalProxy {
    * What tells AudioBadger the request came through the relay, and from whom. The address is only
    * informative: the marker is what keeps relayed requests away from the host controls.
    */
-  private marks(clientIp: string): Record<string, string> {
-    const ip = isIP(clientIp) && !isLoopbackIp(clientIp) ? clientIp : '0.0.0.0';
+  private marks(clientIp: unknown): Record<string, string> {
+    const ip = typeof clientIp === 'string' && isIP(clientIp) && !isLoopbackIp(clientIp) ? clientIp : '0.0.0.0';
     return { host: this.hostHeader, 'x-forwarded-for': ip, [P.RELAYED_HEADER]: '1' };
   }
 
@@ -241,6 +289,24 @@ export class LocalProxy {
     };
     setTimeout(check, 10);
   }
+}
+
+/** Ids are what frames carry: whole numbers that fit in 32 bits. */
+function isStreamId(id: unknown): id is number {
+  return Number.isInteger(id) && (id as number) >= 0 && (id as number) <= 0xffffffff;
+}
+
+/** The listed headers, if all of them are strings Node accepts; null if any isn't. */
+function safeHeaders(headers: unknown, names: readonly string[]): Record<string, string> | null {
+  if (typeof headers !== 'object' || headers === null) return {};
+  const picked: Record<string, string> = {};
+  for (const name of names) {
+    const value = (headers as Record<string, unknown>)[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || BAD_HEADER_VALUE.test(value)) return null;
+    picked[name] = value;
+  }
+  return picked;
 }
 
 /** Where to reach a server listening on `host`: on every address means this machine too. */
