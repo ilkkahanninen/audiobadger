@@ -10,20 +10,23 @@ const bob = { id: 2, nickname: 'Bob', role: 'guest', bannedAt: null } as unknown
 async function app() {
   const skip = vi.fn(async () => {});
   const join = vi.fn(() => ({ user: bob, token: 'new-token' }));
+  const added = { item: { id: 1, title: 'Song' }, duplicate: false, voted: false };
+  const queue = { submitLink: vi.fn(async () => added), addAgain: vi.fn(async () => added) };
   const party = {
     authenticate: (token?: string) => (token === 'bob-token' ? bob : null),
     isBanned: (token?: string) => token === 'banned-token',
     join,
     touch: () => {},
     buildBase: () => ({}),
-    forUser: (_base: unknown, user: User | null) => ({ me: user }),
+    forUser: (_base: unknown, user: User | null, overInternet?: boolean) => ({ me: user, overInternet }),
     playback: { skip },
+    queue,
   };
   const server = Fastify();
   await server.register(cookie);
   registerRoutes(server, { party, config: { uiPort: 8420 } } as unknown as RouteDeps);
   await server.ready();
-  return { server, skip, join };
+  return { server, skip, join, queue };
 }
 
 describe('joining', () => {
@@ -96,6 +99,21 @@ describe('guests over the Internet', () => {
       const res = await server.inject({ url, headers: relayed });
       expect(res.statusCode, url).toBe(404);
     }
+  });
+
+  it('are told so, and so are the songs they add', async () => {
+    const { server, queue } = await app();
+    expect((await server.inject({ url: '/api/state', headers: relayed })).json()).toMatchObject({ overInternet: true });
+    expect((await server.inject({ url: '/api/state' })).json()).toMatchObject({ overInternet: false });
+
+    const cookie = { cookie: `${COOKIE}=bob-token` };
+    const link = 'https://www.mixcloud.com/someone/mix/';
+    await server.inject({ method: 'POST', url: '/api/queue', headers: { ...relayed, ...cookie }, payload: { link } });
+    expect(queue.submitLink).toHaveBeenLastCalledWith(bob, link, { overInternet: true });
+    await server.inject({ method: 'POST', url: '/api/queue', headers: cookie, payload: { link } });
+    expect(queue.submitLink).toHaveBeenLastCalledWith(bob, link, { overInternet: false });
+    await server.inject({ method: 'POST', url: '/api/history/5/add', headers: { ...relayed, ...cookie } });
+    expect(queue.addAgain).toHaveBeenLastCalledWith(bob, 5, { overInternet: true });
   });
 
   it('decide by the route the router matched', () => {

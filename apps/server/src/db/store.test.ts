@@ -1,8 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { openDb } from './db.ts';
+import { MIGRATIONS, openDb } from './db.ts';
 import { NicknameTakenError, Store } from './store.ts';
 
 const OLD = '/Users/me/Library/Application Support/BadgerAudio';
@@ -30,9 +31,10 @@ describe('renaming from Badger Audio', () => {
     ]) {
       // A database from before the rename, opened again at startup.
       const path = join(mkdtempSync(join(tmpdir(), 'audiobadger-db-')), 'db.sqlite');
-      const before = openDb(path);
-      new Store(before).updateSettings({ partyName: stored });
+      const before = new Database(path);
+      before.exec(MIGRATIONS[0]!);
       before.pragma('user_version = 1');
+      new Store(before).updateSettings({ partyName: stored });
       before.close();
       expect(new Store(openDb(path)).getSettings().partyName).toBe(expected);
     }

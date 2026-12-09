@@ -131,6 +131,22 @@ further wrong try doubles the wait, up to an hour. After 20 wrong passwords from
 already in, keep working meanwhile. The host page shows how many wrong passwords were typed, with a
 button to allow logins again. A new password logs out the guests who came over the Internet.
 
+**Links from guests over the Internet.** yt-dlp would open any page it's given, and a page on your
+network is one too: a link that leads there would make the laptop open it. So guests over the
+Internet can add links only to sites yt-dlp has its own extractor for (YouTube, SoundCloud,
+Bandcamp, Mixcloud and hundreds more), and yt-dlp runs without its generic extractor for them.
+Links to audio files, Spotify, TIDAL and uploads work as usual. The add sheet names a site it knows
+("Mixcloud link") as soon as a link is pasted.
+
+The sites are listed in `packages/shared/src/supported-sites.ts`, made from yt-dlp's source by
+`scripts/supported-sites.py` without its adult sites and the ones that redirect anywhere. To update
+it for a newer yt-dlp:
+
+```sh
+git clone --depth 1 https://github.com/yt-dlp/yt-dlp /tmp/yt-dlp
+python3 -I scripts/supported-sites.py /tmp/yt-dlp > packages/shared/src/supported-sites.ts
+```
+
 ### Running a relay
 
 The relay is in `apps/relay` and needs only Node 24 or Docker. Give it a secret key of at least 16
@@ -297,10 +313,11 @@ Instead, the host's own logged-in desktop apps play the music. See `docs/spikes.
 ## Project layout
 
 ```
-packages/shared   Types and the link parser used by both server and UI
+packages/shared   Types, the link parser and yt-dlp's sites, used by both server and UI
 apps/server       Fastify server: queue, voting, playback adapters (mpv, Spotify, TIDAL, Roon), yt-dlp
 apps/web          Svelte UI: guest view (/), host view (/host), party screen (/display)
 apps/relay        Relay for guests over the Internet: runs on its own, on a server
+scripts           supported-sites.py, which lists the sites yt-dlp knows (see above)
 docs/spikes.md    Findings from the playback experiments
 ```
 

@@ -589,7 +589,7 @@ describe('songs in the history', () => {
     const p1 = played('alice', 'p1', 1000, { sourceKind: 'spotify', url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' });
     const addLink = vi.spyOn(queue, 'addLink').mockResolvedValue({ item: p1, duplicate: false, voted: false });
     await queue.addAgain(user('bob'), p1.id);
-    expect(addLink).toHaveBeenCalledWith(user('bob'), p1.url);
+    expect(addLink).toHaveBeenCalledWith(user('bob'), p1.url, {});
   });
 
   it('adds an upload again from a copy of its file, as the same song', async () => {

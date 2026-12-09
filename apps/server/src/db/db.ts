@@ -2,7 +2,8 @@ import Database from 'better-sqlite3';
 
 export type DB = Database.Database;
 
-const MIGRATIONS: string[] = [
+/** Each version of the schema: a database at version n has had the first n run. */
+export const MIGRATIONS: string[] = [
   `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -60,6 +61,10 @@ const MIGRATIONS: string[] = [
   // The app was renamed from Badger Audio; a party still named after it gets the new name.
   `
   UPDATE settings SET value = '"AudioBadger"' WHERE key = 'partyName' AND value = '"Badger Audio"';
+  `,
+  // Which pages yt-dlp may open to download a song ('any' or 'known', see media/ytdlp.ts).
+  `
+  ALTER TABLE queue_items ADD COLUMN sites TEXT NOT NULL DEFAULT 'any';
   `,
 ];
 

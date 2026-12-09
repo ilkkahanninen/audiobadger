@@ -7,6 +7,7 @@ import {
   type SourceKind,
   type UserRole,
 } from '@badger/shared';
+import type { Sites } from '../media/ytdlp.ts';
 import type { DB } from './db.ts';
 
 export interface User {
@@ -40,10 +41,12 @@ export interface QueueItem {
   addedAt: number;
   startedAt: number | null;
   endedAt: number | null;
+  /** Which pages yt-dlp may open to download it: only known sites, when a guest over the Internet added it. */
+  sites: Sites;
 }
 
-export type NewQueueItem = Omit<QueueItem, 'id' | 'startedAt' | 'endedAt' | 'error' | 'fallback'> &
-  Partial<Pick<QueueItem, 'error' | 'fallback'>>;
+export type NewQueueItem = Omit<QueueItem, 'id' | 'startedAt' | 'endedAt' | 'error' | 'fallback' | 'sites'> &
+  Partial<Pick<QueueItem, 'error' | 'fallback' | 'sites'>>;
 
 const ITEM_COLUMNS: Record<keyof QueueItem, string> = {
   id: 'id',
@@ -64,6 +67,7 @@ const ITEM_COLUMNS: Record<keyof QueueItem, string> = {
   addedAt: 'added_at',
   startedAt: 'started_at',
   endedAt: 'ended_at',
+  sites: 'sites',
 };
 
 const ITEM_SELECT = `SELECT ${Object.entries(ITEM_COLUMNS)

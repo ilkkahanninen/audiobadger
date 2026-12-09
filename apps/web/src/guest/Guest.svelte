@@ -106,6 +106,7 @@
     maxQueued={s.limits.maxQueuedPerUser}
     maxUploadMb={s.limits.maxUploadMb}
     sources={s.searchSources}
+    overInternet={s.overInternet}
     onAdded={(m) => notify(m)}
   />
   <NameSheet bind:open={renaming} nickname={s.me.nickname} onDone={(m) => notify(m)} />

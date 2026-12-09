@@ -236,7 +236,8 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
     };
   }
 
-  forUser(base: BaseState, user: User | null): PartyStateView {
+  /** The party as a guest sees it; `overInternet` when they're connected through the relay. */
+  forUser(base: BaseState, user: User | null, overInternet = false): PartyStateView {
     const s = base.settings;
     const view = (item: QueueItem, voters: Set<number>): QueueItemView => toItemView(item, base.users, voters, user);
     let nowPlaying: NowPlayingView | null = null;
@@ -269,6 +270,7 @@ export class Party extends EventEmitter<{ changed: []; kicked: [number] }> {
       recent: base.recent.map((i) => ({ ...view(i, new Set()), addable: i.url !== null || i.filePath !== null || i.sourceKind === 'roon' })),
       limits: { maxQueuedPerUser: s.maxQueuedPerUser, maxUploadMb: s.maxUploadMb, maxDurationMin: s.maxDurationMin },
       searchSources: this.searchSources(),
+      overInternet,
       serverTime: Date.now(),
     };
   }

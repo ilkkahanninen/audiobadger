@@ -1,6 +1,6 @@
 <script lang="ts">
   import { flushSync } from 'svelte';
-  import { extractLink, guessProvider, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
+  import { extractLink, guessProvider, supportedSite, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
   import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
   import { closeKeyboard } from '../lib/keyboard';
@@ -13,6 +13,7 @@
     maxQueued,
     maxUploadMb,
     sources,
+    overInternet,
     onAdded,
   }: {
     open: boolean;
@@ -20,6 +21,8 @@
     maxUploadMb: number;
     /** Where words can be searched for, best first; with none, only links work. */
     sources: SearchSource[];
+    /** Connected through the relay: only links to sites yt-dlp knows can be added. */
+    overInternet: boolean;
     onAdded: (message: string) => void;
   } = $props();
 
@@ -53,6 +56,8 @@
   const typed = $derived(link.trim());
   const isLink = $derived(!!typed && (!canSearch || !!extractLink(typed)));
   const provider = $derived(isLink ? guessProvider(typed) : null);
+  /** The site a link to some other page is on ("Mixcloud"), when yt-dlp knows it. */
+  const site = $derived(provider === 'web' ? supportedSite(extractLink(typed) ?? '') : null);
   /** Results stay shown while the next words are typed, not once it's a link or cleared. */
   const showResults = $derived(Object.keys(searches).length > 0 && !!typed && !isLink);
 
@@ -223,8 +228,16 @@
           disabled={!!busy}
         />
         <p class="hint" aria-live="polite">
-          {#if provider}
-            {provider === 'web' ? 'We’ll try to find the audio on that page.' : `${SOURCE_NAMES[provider]} link`}
+          {#if provider === 'web'}
+            {#if site}
+              {site} link
+            {:else if overInternet}
+              Links to that site work only on the party’s Wi-Fi. Try YouTube, SoundCloud, Bandcamp or Mixcloud.
+            {:else}
+              We’ll try to find the audio on that page.
+            {/if}
+          {:else if provider}
+            {SOURCE_NAMES[provider]} link
           {:else if typed}
             Searches {SOURCE_NAMES[source]}.
           {:else if canSearch}

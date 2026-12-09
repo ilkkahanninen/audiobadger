@@ -107,6 +107,11 @@ export interface PartyStateView {
   limits: { maxQueuedPerUser: number; maxUploadMb: number; maxDurationMin: number };
   /** Where songs can be searched for, not only added by link. Empty: nowhere. */
   searchSources: SearchSource[];
+  /**
+   * This guest is connected over the Internet (through the relay), so links only to sites yt-dlp
+   * knows can be added (see supportedSite), not any web page.
+   */
+  overInternet: boolean;
   serverTime: number;
 }
 

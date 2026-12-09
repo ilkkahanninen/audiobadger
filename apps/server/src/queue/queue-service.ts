@@ -3,13 +3,13 @@ import { EventEmitter } from 'node:events';
 import { constants, existsSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import { parseLink, type CollectionView, type SearchResultView, type SearchSource, type Settings, type SourceKind } from '@badger/shared';
+import { parseLink, supportedSite, type CollectionView, type SearchResultView, type SearchSource, type Settings, type SourceKind } from '@badger/shared';
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
 import { decodeLinkPart, NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
-import { YtDlpError, type SearchSite, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
+import { YtDlpError, type SearchSite, type Sites, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
 import { spotifyCollection, tidalCollection, type Collection } from '../resolve/collections.ts';
 import { pickBestMatch, searchQuery } from '../resolve/fallback.ts';
 import { spotifyMetadata, tidalMetadata, type TrackMetadata } from '../resolve/providers.ts';
@@ -77,6 +77,18 @@ export interface QueueServiceOptions {
 const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube', soundcloud: 'SoundCloud' };
 /** yt-dlp's name for each site it searches, as in a pasted link's sourceRef ("Youtube:<id>"). */
 const EXTRACTORS: Record<SearchSite, string> = { youtube: 'Youtube', soundcloud: 'Soundcloud' };
+/** Where a song is added from. */
+export interface AddOptions {
+  /**
+   * From a guest over the Internet (through the relay): only links to sites yt-dlp knows are
+   * opened, as any other page could be one on the party's network.
+   */
+  overInternet?: boolean;
+}
+
+const KNOWN_SITES_ONLY =
+  'That site works only for guests on the party’s Wi-Fi. Over the Internet, add links to music and video sites like YouTube, SoundCloud, Bandcamp or Mixcloud.';
+
 const PREVIEW_ONLY = 'SoundCloud lets only its subscribers play this song in full, so it would be a 30-second preview.';
 
 /** A YouTube or SoundCloud search result, keyed as it would be once its link is added. */
@@ -149,18 +161,18 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   // ---------- adding ----------
 
   /** A link from the add sheet: a song is added; an album or playlist is listed, to pick songs from. */
-  submitLink(user: User, link: string): Promise<AddResult | Listed> {
-    return this.handleLink(user, link, true);
+  submitLink(user: User, link: string, options: AddOptions = {}): Promise<AddResult | Listed> {
+    return this.handleLink(user, link, true, options);
   }
 
   /** Adds the song a link points to. */
-  async addLink(user: User, link: string): Promise<AddResult> {
-    const result = await this.handleLink(user, link, false);
+  async addLink(user: User, link: string, options: AddOptions = {}): Promise<AddResult> {
+    const result = await this.handleLink(user, link, false, options);
     if ('collection' in result) throw new UserError('Share a single song instead.');
     return result;
   }
 
-  private async handleLink(user: User, link: string, list: boolean): Promise<AddResult | Listed> {
+  private async handleLink(user: User, link: string, list: boolean, options: AddOptions): Promise<AddResult | Listed> {
     const settings = this.store.getSettings();
     this.assertQuota(user, settings);
 
@@ -193,7 +205,8 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       case 'direct':
         return this.addDirect(user, parsed.url, settings);
       case 'ytdlp':
-        return this.addYtDlp(user, parsed.url, settings, list);
+        if (options.overInternet && !supportedSite(parsed.url)) throw new UserError(KNOWN_SITES_ONLY);
+        return this.addYtDlp(user, parsed.url, settings, list, options.overInternet ? 'known' : 'any');
     }
   }
 
@@ -282,10 +295,10 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   }
 
   /** Adds a song that's done to the queue again, as the user's pick. */
-  async addAgain(user: User, itemId: number): Promise<AddResult> {
+  async addAgain(user: User, itemId: number, options: AddOptions = {}): Promise<AddResult> {
     const item = this.store.getItem(itemId);
     if (!item || !FINISHED.includes(item.status)) throw new UserError('That song isn’t in the history anymore.', 404);
-    if (item.url) return this.addLink(user, item.url);
+    if (item.url) return this.addLink(user, item.url, options);
     if (item.sourceKind === 'roon') return this.addRoonTrack(user, { title: item.title, artist: item.artist, artworkUrl: item.artworkUrl });
 
     // An upload: a copy of its file, while that's kept. The same sourceRef makes it the same song.
@@ -412,12 +425,12 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     return this.insertChecked(user, settings, base);
   }
 
-  private async addYtDlp(user: User, url: string, settings: Settings, list: boolean): Promise<AddResult | Listed> {
+  private async addYtDlp(user: User, url: string, settings: Settings, list: boolean, sites: Sites): Promise<AddResult | Listed> {
     // yt-dlp fetches any page it's given, so a link to the local network would make the laptop open it.
     await assertPublicLink(url);
     let info;
     try {
-      info = await this.ytdlp.resolve(url);
+      info = await this.ytdlp.resolve(url, sites);
     } catch (err) {
       if (err instanceof YtDlpError) throw new UserError(err.message);
       throw err;
@@ -446,6 +459,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       durationMs: info.durationMs,
       status: 'pending',
       addedAt: Date.now(),
+      sites,
     });
   }
 
@@ -639,10 +653,10 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       const best = pickBestMatch(target, results);
       if (!best) throw new UserError('No YouTube match found for this song.');
       this.log.info({ itemId, match: best.title, channel: best.channel }, 'YouTube match');
-      filePath = await this.ytdlp.download(best.url, outBase);
+      filePath = await this.ytdlp.download(best.url, outBase, 'known');
       patch.durationMs = item.durationMs ?? best.durationMs;
     } else if (item.sourceKind === 'ytdlp') {
-      filePath = await this.ytdlp.download(item.url!, outBase);
+      filePath = await this.ytdlp.download(item.url!, outBase, item.sites);
     } else if (item.sourceKind === 'direct') {
       const ext = extname(new URL(item.url!).pathname).toLowerCase() || '.audio';
       filePath = `${outBase}${ext}`;

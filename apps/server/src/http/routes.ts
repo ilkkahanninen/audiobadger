@@ -166,18 +166,18 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get('/api/state', async (req) => {
     const user = currentUser(req, party);
     if (user) party.touch(user);
-    return party.forUser(party.buildBase(), user);
+    return party.forUser(party.buildBase(), user, isRelayed(req));
   });
 
   app.post('/api/join', async (req, reply) => {
     const { nickname } = joinSchema.parse(req.body);
     const existing = currentUser(req, party);
-    if (existing) return party.forUser(party.buildBase(), existing);
+    if (existing) return party.forUser(party.buildBase(), existing, isRelayed(req));
     // Banned guests don't count as joined, but they don't get to join again as someone new either.
     if (party.isBanned(req.cookies[COOKIE])) throw new UserError('You’ve been removed from this party.', 403);
     const { user, token } = party.join(nickname);
     reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', maxAge: ONE_YEAR_S });
-    return party.forUser(party.buildBase(), user);
+    return party.forUser(party.buildBase(), user, isRelayed(req));
   });
 
   // A guest changes their own name. A name someone else has is refused (409).
@@ -191,7 +191,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post('/api/queue', async (req) => {
     const user = requireUser(req, party);
     const { link } = addLinkSchema.parse(req.body);
-    const result = await party.queue.submitLink(user, link);
+    const result = await party.queue.submitLink(user, link, { overInternet: isRelayed(req) });
     if ('collection' in result) return result;
     const { item, duplicate, voted } = result;
     return { itemId: item.id, duplicate, voted, title: item.title };
@@ -266,7 +266,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post('/api/history/:id/add', async (req) => {
     const user = requireUser(req, party);
     const { id } = idParam.parse(req.params);
-    const { item, duplicate, voted } = await party.queue.addAgain(user, id);
+    const { item, duplicate, voted } = await party.queue.addAgain(user, id, { overInternet: isRelayed(req) });
     return { itemId: item.id, duplicate, voted, title: item.title };
   });
 

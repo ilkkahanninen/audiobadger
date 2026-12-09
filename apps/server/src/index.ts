@@ -12,7 +12,7 @@ import { openDb } from './db/db.ts';
 import { KioskDisplay } from './display/kiosk.ts';
 import { Store, type QueueItem } from './db/store.ts';
 import { GuestListener } from './http/guest-listener.ts';
-import { currentUser, isHostRequest, isLoopback, registerRoutes } from './http/routes.ts';
+import { currentUser, isHostRequest, isLoopback, isRelayed, registerRoutes } from './http/routes.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
@@ -140,7 +140,8 @@ party.on('changed', () => void mpv.setNormalize(store.getSettings().normalizeLou
 
 // ---------- realtime ----------
 
-const guestSockets = new Map<WebSocket, number | null>();
+/** Each guest's socket: whose it is, and whether it's over the Internet (through the relay). */
+const guestSockets = new Map<WebSocket, { userId: number | null; overInternet: boolean }>();
 const hostSockets = new Set<WebSocket>();
 const displaySockets = new Set<WebSocket>();
 let volume: number | null = null;
@@ -168,9 +169,9 @@ function send(ws: WebSocket, msg: unknown): void {
 function broadcast(): void {
   if (guestSockets.size === 0 && hostSockets.size === 0 && displaySockets.size === 0) return;
   const base = party.buildBase();
-  for (const [ws, userId] of guestSockets) {
+  for (const [ws, { userId, overInternet }] of guestSockets) {
     const user = userId !== null ? (store.getUser(userId) ?? null) : null;
-    send(ws, { type: 'state', state: party.forUser(base, user?.bannedAt ? null : user) } satisfies ServerMessage);
+    send(ws, { type: 'state', state: party.forUser(base, user?.bannedAt ? null : user, overInternet) } satisfies ServerMessage);
   }
   if (hostSockets.size > 0) {
     const state = party.hostState(base, volume, kiosk.status(), roonView());
@@ -220,7 +221,7 @@ sources.on('changed', () => playback.kick());
 guestListener.on('changed', scheduleBroadcast);
 relay.on('changed', scheduleBroadcast);
 party.on('kicked', (userId) => {
-  for (const [ws, id] of guestSockets) {
+  for (const [ws, { userId: id }] of guestSockets) {
     if (id === userId) {
       send(ws, { type: 'kicked' } satisfies ServerMessage);
       ws.close();
@@ -266,9 +267,10 @@ registerRoutes(app, {
 app.register(async (ws) => {
   ws.get('/ws', { websocket: true }, (socket, req) => {
     const user = currentUser(req, party);
-    guestSockets.set(socket, user?.id ?? null);
+    const overInternet = isRelayed(req);
+    guestSockets.set(socket, { userId: user?.id ?? null, overInternet });
     if (user) party.setOnline(user.id, 1);
-    send(socket, { type: 'state', state: party.forUser(party.buildBase(), user) } satisfies ServerMessage);
+    send(socket, { type: 'state', state: party.forUser(party.buildBase(), user, overInternet) } satisfies ServerMessage);
     socket.on('close', () => {
       guestSockets.delete(socket);
       if (user) party.setOnline(user.id, -1);

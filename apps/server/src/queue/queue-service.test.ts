@@ -63,12 +63,13 @@ function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}
   );
   // Downloads never finish, so added songs stay waiting.
   const search = vi.fn(async (_query: string, _count?: number, site?: string): Promise<YtSearchResult[]> => (site === 'soundcloud' ? soundcloudFound : found));
-  const ytdlp = { resolve, download: () => new Promise(() => {}), search, version: async () => '1' } as unknown as YtDlp;
+  const download = vi.fn((_url: string, _outBase: string, _sites?: string) => new Promise<string>(() => {}));
+  const ytdlp = { resolve, download, search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
   const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, { nativeCheck, nativeRetryMs: [1, 1, 1], searchers });
   const user = store.createUser('ann', 'hash-ann');
-  return { store, queue, resolve, search, user };
+  return { store, queue, resolve, download, search, user };
 }
 
 const found: YtSearchResult[] = [
@@ -480,5 +481,42 @@ describe('searching SoundCloud', () => {
       'SoundCloud lets only its subscribers play this song in full, so it would be a 30-second preview.',
     );
     expect(store.listItems(['pending', 'queued'])).toEqual([]);
+  });
+});
+
+describe('guests over the Internet', () => {
+  const KNOWN_ONLY = 'works only for guests on the party’s Wi-Fi';
+
+  it('add links only to sites yt-dlp knows, which it opens with their own extractors', async () => {
+    const { queue, resolve, download, user } = setup();
+    await expect(queue.submitLink(user, 'https://example.com/party-mix', { overInternet: true })).rejects.toThrow(KNOWN_ONLY);
+    await expect(queue.submitLink(user, 'https://t.co/abcdef', { overInternet: true })).rejects.toThrow(KNOWN_ONLY);
+    expect(resolve).not.toHaveBeenCalled();
+
+    const { item } = await queue.addLink(user, 'https://www.youtube.com/watch?v=aaaaaaaaaaa', { overInternet: true });
+    expect(resolve).toHaveBeenCalledWith('https://www.youtube.com/watch?v=aaaaaaaaaaa', 'known');
+    expect(item.sites).toBe('known');
+    await vi.waitFor(() => expect(download).toHaveBeenCalledWith(item.url, expect.any(String), 'known'));
+  });
+
+  it('still add files by their link', async () => {
+    const { queue, user } = setup();
+    const { item } = await queue.addLink(user, 'https://example.com/song.mp3', { overInternet: true });
+    expect(item.sourceKind).toBe('direct');
+  });
+
+  it('can’t add again a song from a page only the Wi-Fi’s guests can add', async () => {
+    const { store, queue, resolve, download, user } = setup();
+    resolve.mockResolvedValueOnce({ ...song('eeeeeeeeeee'), sourceRef: 'Generic:page', webpageUrl: 'https://example.com/page' });
+    const { item } = await queue.addLink(user, 'https://example.com/page');
+    expect(resolve).toHaveBeenCalledWith('https://example.com/page', 'any');
+    expect(item.sites).toBe('any');
+    await vi.waitFor(() => expect(download).toHaveBeenCalledWith('https://example.com/page', expect.any(String), 'any'));
+
+    store.updateItem(item.id, { status: 'played' });
+    const bob = store.createUser('bob', 'hash-bob');
+    await expect(queue.addAgain(bob, item.id, { overInternet: true })).rejects.toThrow(KNOWN_ONLY);
+    resolve.mockResolvedValueOnce({ ...song('eeeeeeeeeee'), sourceRef: 'Generic:page', webpageUrl: 'https://example.com/page' });
+    expect((await queue.addAgain(bob, item.id)).item.sites).toBe('any');
   });
 });

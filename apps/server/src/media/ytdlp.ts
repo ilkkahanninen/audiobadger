@@ -33,6 +33,12 @@ const SOUNDCLOUD_EXTRA = 2;
 
 export class YtDlpError extends Error {}
 
+/**
+ * Which pages yt-dlp may open: 'any' lets its generic extractor look for audio on any page;
+ * 'known' only uses the extractors for sites it knows (see supportedSite in @badger/shared).
+ */
+export type Sites = 'any' | 'known';
+
 /** At most this many songs of a playlist are listed. */
 const PLAYLIST_LIMIT = 200;
 
@@ -108,7 +114,7 @@ export class YtDlp {
     return loc.path;
   }
 
-  private baseArgs(): string[] {
+  private baseArgs(sites: Sites = 'any'): string[] {
     return [
       '--ignore-config',
       '--no-cookies',
@@ -117,6 +123,8 @@ export class YtDlp {
       '--no-playlist',
       '--js-runtimes',
       `node:${process.execPath}`,
+      // Without its generic extractor, yt-dlp opens no page that isn't on a site it knows.
+      ...(sites === 'known' ? ['--ies', 'default,-generic'] : []),
     ];
   }
 
@@ -124,9 +132,9 @@ export class YtDlp {
    * A song, or the songs of a playlist or album (listed, not resolved one by one). A video link
    * that also names a playlist (`watch?v=…&list=…`) is just that video.
    */
-  async resolve(url: string): Promise<YtInfo | { playlist: Collection }> {
+  async resolve(url: string, sites: Sites = 'any'): Promise<YtInfo | { playlist: Collection }> {
     const { stdout } = await this.exec(
-      [...this.baseArgs(), '--flat-playlist', '--playlist-items', `1:${PLAYLIST_LIMIT}`, '-J', '--', url],
+      [...this.baseArgs(sites), '--flat-playlist', '--playlist-items', `1:${PLAYLIST_LIMIT}`, '-J', '--', url],
       60_000,
     );
     const j = JSON.parse(stdout) as Record<string, unknown>;
@@ -135,10 +143,10 @@ export class YtDlp {
   }
 
   /** Downloads the best audio stream; returns the final file path. */
-  async download(url: string, outBase: string): Promise<string> {
+  async download(url: string, outBase: string, sites: Sites = 'any'): Promise<string> {
     const { stdout } = await this.exec(
       [
-        ...this.baseArgs(),
+        ...this.baseArgs(sites),
         '-f',
         'bestaudio/best',
         '--no-progress',
@@ -180,7 +188,7 @@ export class YtDlp {
 }
 
 function friendlyError(msg: string): string {
-  if (/Unsupported URL/i.test(msg)) return 'That site is not supported.';
+  if (/Unsupported URL|No suitable extractor/i.test(msg)) return 'That site is not supported.';
   if (/Private video|Sign in to confirm your age|age.restricted/i.test(msg)) return 'That video needs a login to play.';
   if (/not available in your country|geo.?restrict/i.test(msg)) return 'That song is not available in this country.';
   if (/Video unavailable|404/i.test(msg)) return 'That song is unavailable.';
