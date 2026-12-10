@@ -54,18 +54,21 @@
     <div class="brand">
       <span>{s.partyName}</span>
     </div>
-    <button class="me" aria-label="{s.me.nickname}: change your name" onclick={() => (renaming = true)}>
+    <button class="me" aria-haspopup="dialog" onclick={() => (renaming = true)}>
       <span class="avatar" aria-hidden="true">{s.me.nickname.slice(0, 1).toUpperCase()}</span>
       <span class="name">{s.me.nickname}{s.me.role === 'cohost' ? ' (co-host)' : ''}</span>
+      <span class="visually-hidden">, change your name</span>
       <span class="pen" aria-hidden="true"><Icon name="edit" size={14} /></span>
     </button>
   </header>
 
-  {#if !live.connected}
-    <p class="offline" role="status">
+  <!-- Live regions stay on the page, empty when there's nothing to say: screen readers often
+       miss one that arrives together with its message. -->
+  <p class="offline" class:connected={live.connected} role="status">
+    {#if !live.connected}
       {live.partyOffline ? 'The party’s laptop is offline. Waiting for it…' : 'Reconnecting…'}
-    </p>
-  {/if}
+    {/if}
+  </p>
 
   <main>
     <NowPlaying
@@ -86,11 +89,13 @@
   </main>
 
   <div class="dock">
-    {#if toast}
-      <p class="toast" class:error={toast.error} role="status">
-        {#if toast.error}<Icon name="error" size={20} />{/if}<span>{toast.text}</span>
-      </p>
-    {/if}
+    <div class="toasts" role="status">
+      {#if toast}
+        <p class="toast" class:error={toast.error}>
+          {#if toast.error}<Icon name="error" size={20} />{/if}<span>{toast.text}</span>
+        </p>
+      {/if}
+    </div>
     <button class="btn btn-primary add" onclick={() => addSheet?.show()} disabled={full}>
       {#if full}
         You have {myWaiting} songs waiting
@@ -213,6 +218,10 @@
     font-size: 0.8125rem;
     text-align: center;
   }
+  /* Stays, empty, for screen readers. */
+  .offline.connected {
+    padding: 0;
+  }
   .dock {
     position: fixed;
     inset: auto 0 0 0;
@@ -222,7 +231,6 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.75rem;
     pointer-events: none;
   }
   .dock > * {
@@ -234,10 +242,13 @@
     min-height: 3.25rem;
     font-size: 1.0625rem;
   }
-  /* TIDAL's notification: a raised gray card, dark red for errors. */
-  .toast {
+  .toasts {
     width: 100%;
     max-width: 34rem;
+  }
+  /* TIDAL's notification: a raised gray card, dark red for errors. */
+  .toast {
+    margin-bottom: 0.75rem;
     display: flex;
     align-items: center;
     gap: 0.75rem;

@@ -39,16 +39,18 @@
     return durationMs ? Math.min(Math.max(p, 0), durationMs) : Math.max(p, 0);
   });
   const fraction = $derived(durationMs ? position / durationMs : 0);
+  /** Without a length, or before the song starts, screen readers hear no made-up numbers. */
+  const known = $derived(!!durationMs && !waiting);
 </script>
 
 <div
   class="progress {variant}"
   role="progressbar"
   aria-label="Song progress"
-  aria-valuemin={0}
-  aria-valuemax={Math.round((durationMs ?? 0) / 1000)}
-  aria-valuenow={Math.round(position / 1000)}
-  aria-valuetext={waiting ? starting : `${clock(position)} of ${clock(durationMs)}`}
+  aria-valuemin={known ? 0 : undefined}
+  aria-valuemax={known ? Math.round(durationMs! / 1000) : undefined}
+  aria-valuenow={known ? Math.round(position / 1000) : undefined}
+  aria-valuetext={waiting ? starting : known ? `${clock(position)} of ${clock(durationMs)}` : clock(position)}
 >
   {#if variant === 'inline'}<span class="time">{clock(position)}</span>{/if}
   <div class="track">

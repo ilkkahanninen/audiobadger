@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { flushSync, tick } from 'svelte';
   import { extractLink, guessProvider, supportedSite, type CollectionView, type SearchResultView, type SearchSource } from '@badger/shared';
   import { api, uploadFile, type AddResponse, type SubmitResponse } from '../lib/api';
   import { addedMessage, SOURCE_NAMES } from '../lib/format';
@@ -29,6 +29,7 @@
   const SOURCE_KEY = 'badger:searchSource';
 
   let dialog: HTMLDialogElement;
+  let heading: HTMLElement;
   let linkInput: HTMLInputElement | undefined;
   let fileInput = $state<HTMLInputElement>();
   let link = $state('');
@@ -60,6 +61,26 @@
   const site = $derived(provider === 'web' ? supportedSite(extractLink(typed) ?? '') : null);
   /** Results stay shown while the next words are typed, not once it's a link or cleared. */
   const showResults = $derived(Object.keys(searches).length > 0 && !!typed && !isLink);
+  /** For screen readers: what's going on, and what a search found (focus isn't on the results). */
+  const status = $derived.by(() => {
+    if (busy === 'search') return `Searching ${SOURCE_NAMES[source]}…`;
+    if (busy === 'link') return 'Checking the link…';
+    if (busy === 'upload') return 'Uploading…';
+    if (!showResults || !search) return '';
+    const n = search.results.length;
+    return n === 0
+      ? `Nothing found on ${SOURCE_NAMES[source]}.`
+      : `${n} ${n === 1 ? 'song' : 'songs'} found on ${SOURCE_NAMES[source]}.`;
+  });
+
+  /**
+   * After the sheet's content changes under it (the song picker comes or goes), focus goes to
+   * the heading, so keyboards and screen readers carry on from the top instead of nowhere.
+   */
+  async function focusHeading() {
+    await tick();
+    heading.focus();
+  }
 
   /** "Roon, TIDAL or YouTube". */
   function listNames(list: SearchSource[]): string {
@@ -158,8 +179,10 @@
     error = null;
     try {
       const res = await api.post<SubmitResponse>('/api/queue', { link });
-      if ('collection' in res) collection = res.collection;
-      else done(res);
+      if ('collection' in res) {
+        collection = res.collection;
+        void focusHeading();
+      } else done(res);
     } catch (err) {
       error = (err as Error).message;
     } finally {
@@ -199,11 +222,19 @@
     <span class="grab" aria-hidden="true"></span>
     <div class="top">
       {#if collection}
-        <button class="btn-icon back" onclick={() => (collection = null)} disabled={picking} aria-label="Back to the link">
+        <button
+          class="btn-icon back"
+          onclick={() => {
+            collection = null;
+            void focusHeading();
+          }}
+          disabled={picking}
+          aria-label="Back to the link"
+        >
           <Icon name="back" />
         </button>
       {/if}
-      <h2 id="add-heading">{collection ? 'Pick songs' : 'Add a song'}</h2>
+      <h2 id="add-heading" tabindex="-1" bind:this={heading}>{collection ? 'Pick songs' : 'Add a song'}</h2>
       <button class="btn-icon" onclick={() => (open = false)} disabled={locked} aria-label="Close">
         <Icon name="close" />
       </button>
@@ -226,8 +257,9 @@
           placeholder={canSearch ? 'Song, artist or link' : 'https://…'}
           bind:value={link}
           disabled={!!busy}
+          aria-describedby="link-hint"
         />
-        <p class="hint" aria-live="polite">
+        <p class="hint" id="link-hint" aria-live="polite">
           {#if provider === 'web'}
             {#if site}
               {site} link
@@ -289,7 +321,7 @@
             onPick={addResult}
           />
         {:else if busy === 'search'}
-          <p class="searching" role="status">Searching {SOURCE_NAMES[source]}…</p>
+          <p class="searching" aria-hidden="true">Searching {SOURCE_NAMES[source]}…</p>
         {:else}
           <div class="spacer"></div>
         {/if}
@@ -316,6 +348,7 @@
         <p class="limits">You can have {maxQueued} {maxQueued === 1 ? 'song' : 'songs'} waiting at a time.</p>
       {/if}
     {/if}
+    <p class="visually-hidden" role="status">{status}</p>
   </div>
 </dialog>
 
@@ -432,6 +465,11 @@
   }
   .upload {
     cursor: pointer;
+  }
+  /* The file field itself is hidden: its focus shows on the button-like label. */
+  #file:focus-visible + .upload {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .upload.disabled {
     opacity: 0.4;

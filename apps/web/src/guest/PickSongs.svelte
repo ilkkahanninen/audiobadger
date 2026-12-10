@@ -92,14 +92,14 @@
     {/if}
   </div>
 
-  <ol class="tracks" aria-label="Songs">
+  <ol class="tracks" role="list" aria-label="Songs">
     {#each collection.tracks as track, i (i)}
       {@const on = picked.includes(i)}
       {@const disabled = busy || !!track.problem || (full && !on)}
       <li>
         <label class:on class:disabled>
           <input type="checkbox" checked={on} {disabled} onchange={() => toggle(i)} />
-          <span class="index">{i + 1}</span>
+          <span class="index" aria-hidden="true">{i + 1}</span>
           <span class="main">
             <span class="title">{track.title}</span>
             <span class="artist">{track.problem ?? track.artist ?? ''}</span>

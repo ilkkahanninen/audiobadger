@@ -111,7 +111,7 @@
         </div>
       </div>
 
-      <ul class="actions">
+      <ul class="actions" role="list">
         {#if !linksOnly}
           <li>
             <button disabled={!!busy || !song.addable} onclick={() => addAgain(song!)}>

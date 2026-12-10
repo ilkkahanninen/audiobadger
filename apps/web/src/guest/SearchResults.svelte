@@ -38,7 +38,8 @@
     <p class="empty">Nothing found for “{query}”. Try other words, or paste a link.</p>
   {:else}
     {#if heading}<p class="eyebrow">{heading}</p>{/if}
-    <ol aria-label="Search results">
+    <!-- role="list": Safari doesn't tell VoiceOver a list without bullets is a list. -->
+    <ol role="list" aria-label="Search results">
       {#each results as r (r.key)}
         {@const pickable = !r.problem && !adding && !stale && r.inQueue !== 'playing' && r.inQueue !== 'yours'}
         <TrackRow
@@ -49,8 +50,9 @@
           note={note(r)}
           pending={!!r.problem || r.inQueue === 'playing' || r.inQueue === 'yours' || (!!adding && adding !== r.key)}
           popup={false}
-          label="Add {r.title}"
-          onclick={pickable ? () => onPick(r) : undefined}
+          label="{r.inQueue === 'waiting' ? 'Vote for' : 'Add'} {r.title}"
+          disabled={!pickable}
+          onclick={() => onPick(r)}
         >
           {#snippet actions()}
             <span class="add" aria-hidden="true">

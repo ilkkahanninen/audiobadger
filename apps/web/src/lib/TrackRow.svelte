@@ -25,6 +25,7 @@
     onclick,
     label,
     popup = true,
+    disabled = false,
   }: {
     index?: number;
     title: string;
@@ -44,22 +45,46 @@
     label?: string;
     /** The row's button opens a menu or dialog. */
     popup?: boolean;
+    /**
+     * The row's button can't be pressed now. It stays, so it keeps focus and screen readers
+     * still find the song and why (the note), unlike a row without `onclick`.
+     */
+    disabled?: boolean;
   } = $props();
+
+  const id = $props.id();
+  /**
+   * A row that's a button is one stop for screen readers: the button says `label`, and the
+   * rest of the row is its description instead of separate text after it.
+   */
+  const button = $derived(!!onclick);
+  const details = $derived(
+    [`${id}-artist`, note && `${id}-note`, durationMs !== undefined && `${id}-time`].filter(Boolean).join(' '),
+  );
 </script>
 
 <li class="row" class:playing class:pending class:compact>
-  {#if onclick}<button class="hit" aria-label={label} aria-haspopup={popup ? 'dialog' : undefined} {onclick}></button>{/if}
+  {#if onclick}
+    <button
+      class="hit"
+      aria-label={label}
+      aria-describedby={details}
+      aria-haspopup={popup ? 'dialog' : undefined}
+      aria-disabled={disabled || undefined}
+      onclick={() => !disabled && onclick?.()}
+    ></button>
+  {/if}
   {#if index !== undefined}
-    <span class="index">{#if playing}<Equalizer {paused} />{:else}{index}{/if}</span>
+    <span class="index" aria-hidden={button || undefined}>{#if playing}<Equalizer {paused} />{:else}{index}{/if}</span>
   {/if}
   <Artwork src={artworkUrl} size={compact ? 32 : 40} />
-  <div class="main">
+  <div class="main" aria-hidden={button || undefined}>
     <p class="title">{title}</p>
-    <p class="artist">{artist ?? 'Unknown artist'}</p>
-    {#if note}<p class="note">{note}</p>{/if}
+    <p class="artist" id="{id}-artist">{artist ?? 'Unknown artist'}</p>
+    {#if note}<p class="note" id="{id}-note">{note}</p>{/if}
   </div>
   {#if meta}<div class="meta">{@render meta()}</div>{/if}
-  {#if durationMs !== undefined}<span class="time">{clock(durationMs)}</span>{/if}
+  {#if durationMs !== undefined}<span class="time" id="{id}-time" aria-hidden={button || undefined}>{clock(durationMs)}</span>{/if}
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
 </li>
 
@@ -87,6 +112,9 @@
   .hit:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+  }
+  .hit[aria-disabled='true'] {
+    cursor: default;
   }
   .row.compact {
     min-height: 2.75rem;

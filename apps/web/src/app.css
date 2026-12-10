@@ -121,6 +121,11 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* Headings and such that get focus only to tell screen readers where things moved. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+
 /* ---------- form controls ---------- */
 
 input[type='text'],

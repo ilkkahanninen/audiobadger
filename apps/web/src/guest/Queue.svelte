@@ -68,19 +68,27 @@
     }
   }
 
-  async function remove(item: QueueItemView) {
+  let nextHeading: HTMLElement;
+
+  async function remove(item: QueueItemView, button: HTMLElement) {
     if (confirmRemove !== item.id) {
       confirmRemove = item.id;
-      setTimeout(() => confirmRemove === item.id && (confirmRemove = null), 4000);
+      // Long enough for a screen reader to read the question out before it's taken back.
+      setTimeout(() => confirmRemove === item.id && (confirmRemove = null), 6000);
       return;
     }
     confirmRemove = null;
     try {
       await api.delete(`/api/queue/${item.id}`);
+      // The row goes, and focus with it: keep it in the list, for keyboards and screen readers.
+      if (document.activeElement === button || document.activeElement === document.body) nextHeading.focus({ preventScroll: true });
+      onNotify(`Removed “${item.title}”.`);
     } catch (err) {
       onError((err as Error).message);
     }
   }
+
+  const votes = (n: number) => `${n} ${n === 1 ? 'vote' : 'votes'}`;
 
   function dismiss(id: number) {
     dismissed = [...dismissed, id];
@@ -104,7 +112,7 @@
       <strong>Couldn’t add “{f.title}”.</strong>
       {f.error}
       {#snippet action()}
-        <button class="btn-icon" aria-label="Dismiss" title="Dismiss" onclick={() => dismiss(f.id)}><Icon name="close" /></button>
+        <button class="btn-icon" aria-label="Dismiss" onclick={() => dismiss(f.id)}><Icon name="close" /></button>
       {/snippet}
     </Notice>
   </div>
@@ -112,7 +120,7 @@
 
 <section class="queue" aria-labelledby="next-heading">
   <div class="heading">
-    <h2 id="next-heading">Up next</h2>
+    <h2 id="next-heading" tabindex="-1" bind:this={nextHeading}>Up next</h2>
     {#if queue.length > 0}<span class="eyebrow">{queue.length} {queue.length === 1 ? 'song' : 'songs'}</span>{/if}
   </div>
   {#if queue.length === 0}
@@ -122,7 +130,8 @@
         : 'The queue is empty. The next song is yours to pick.'}
     </p>
   {:else}
-    <ol>
+    <!-- role="list": Safari doesn't tell VoiceOver a list without bullets is a list. -->
+    <ol role="list">
       {#each queue as item, i (item.id)}
         <TrackRow
           index={i + 1}
@@ -134,21 +143,21 @@
         >
           {#snippet actions()}
             {#if item.mine}
-              {#if confirmRemove === item.id}
-                <button class="btn btn-danger btn-small" onclick={() => remove(item)} aria-label="Confirm removing {item.title}">
-                  Remove?
-                </button>
-              {:else}
-                <button class="btn-icon" onclick={() => remove(item)} aria-label="Remove {item.title}">
-                  <Icon name="close" />
-                </button>
-              {/if}
+              <!-- One button for both taps, so it keeps focus when it asks. -->
+              {@const asking = confirmRemove === item.id}
+              <button
+                class={asking ? 'btn btn-danger btn-small' : 'btn-icon'}
+                onclick={(e) => remove(item, e.currentTarget)}
+                aria-label={asking ? `Remove ${item.title}? Tap again to remove it.` : `Remove ${item.title}`}
+              >
+                {#if asking}Remove?{:else}<Icon name="close" />{/if}
+              </button>
             {:else}
               <button
                 class="vote"
                 class:on={voted(item)}
                 aria-pressed={voted(item)}
-                aria-label="{voted(item) ? 'Remove your vote for' : 'Vote for'} {item.title}, {voteCount(item)} votes"
+                aria-label="Vote for {item.title}, {votes(voteCount(item))}"
                 onclick={() => toggleVote(item)}
               >
                 <Icon name="up" size={16} />
@@ -165,7 +174,7 @@
 {#if recent.length > 0}
   <details class="recent">
     <summary><h2>Played earlier</h2><span class="chevron" aria-hidden="true"></span></summary>
-    <ol>
+    <ol role="list">
       {#each shown as item (item.id)}
         <TrackRow
           compact
