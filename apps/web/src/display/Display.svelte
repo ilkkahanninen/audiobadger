@@ -3,6 +3,7 @@
   import { fly } from 'svelte/transition';
   import Artwork from '../lib/Artwork.svelte';
   import Backdrop from '../lib/Backdrop.svelte';
+  import { fitLine } from '../lib/fit-line';
   import { sourceLabel } from '../lib/format';
   import Icon from '../lib/Icon.svelte';
   import { Live } from '../lib/live.svelte';
@@ -119,7 +120,7 @@
           <div class="join-text">
             <h1>{s.party.partyName}</h1>
             <p class="lead">Scan to add songs and vote on what plays next.</p>
-            <p class="url">{s.relay.host}</p>
+            <p class="url" use:fitLine={s.relay.host}>{s.relay.host}</p>
             <p class="password">Password <span class="code">{s.relay.password.toUpperCase()}</span></p>
           </div>
           <div class="qr"><img src={s.relay.qrUrl} alt="" /></div>
@@ -136,14 +137,14 @@
             <div class="step">
               <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
               <p class="step-label"><span class="num">2</span>Scan to add songs</p>
-              <p class="value">{joinUrl.replace(/^http:\/\//, '')}</p>
+              <p class="value" use:fitLine={joinUrl}>{joinUrl.replace(/^http:\/\//, '')}</p>
             </div>
           </div>
         {:else}
           <div class="join-text">
             <h1>{s.party.partyName}</h1>
             <p class="lead">Scan to add songs and vote on what plays next.</p>
-            <p class="url">{joinUrl.replace(/^http:\/\//, '')}</p>
+            <p class="url" use:fitLine={joinUrl}>{joinUrl.replace(/^http:\/\//, '')}</p>
           </div>
           <div class="qr"><img src="/api/display/qr.svg?url={encodeURIComponent(joinUrl)}" alt="" /></div>
         {/if}
@@ -327,11 +328,10 @@
     font-size: 1.125rem;
     color: var(--text-2);
   }
-  /* Addresses shrink to fit their column rather than break mid-number. */
+  /* Addresses shrink to fit their column on one line (fitLine) rather than break. */
   .url {
-    font-size: min(1.375rem, 10cqi);
+    font-size: 1.375rem;
     font-weight: 650;
-    overflow-wrap: anywhere;
   }
   .qr {
     flex: none;
