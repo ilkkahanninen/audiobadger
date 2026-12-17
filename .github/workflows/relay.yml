@@ -1,0 +1,85 @@
+# Builds the relay (apps/relay) into ghcr.io/ilkkahanninen/audiobadger-relay and redeploys it at
+# jukebox.partyboi.app, where partyboi-infra runs it as the app `jukebox`. Runs only when the relay
+# changes: AudioBadger itself runs on the host's laptop and isn't built here.
+name: Relay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/relay/**
+      - .github/workflows/relay.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}-relay
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -p apps/relay
+      - run: npx vitest run apps/relay
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The server is x86_64, which is what this runner builds.
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps/relay
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=relay
+          cache-to: type=gha,mode=max,scope=relay
+
+  # Tells the server to pull the new image: a POST signed with DEPLOY_WEBHOOK_SECRET (HMAC-SHA256 of
+  # the body). Without DEPLOY_WEBHOOK_URL set, it only says so.
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger deploy webhook
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
+            echo "::notice::DEPLOY_WEBHOOK_URL isn't set; the image is pushed but nothing was deployed"
+            exit 0
+          fi
+          payload=$(jq -nc --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" '{sha: $sha, ref: $ref}')
+          sig=$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$DEPLOY_WEBHOOK_SECRET" -hex | awk '{print $2}')
+          curl --fail-with-body --silent --show-error \
+            -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: sha256=$sig" \
+            --data-binary "$payload"
