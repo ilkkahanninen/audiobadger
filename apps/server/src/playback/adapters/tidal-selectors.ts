@@ -21,12 +21,17 @@ export interface TidalDomState {
 // In-page scripts are plain strings: functions compiled by tsx/esbuild get `__name()` helpers
 // injected, which don't exist inside the TIDAL page when Playwright serializes them.
 
-/** Expression evaluated in the TIDAL page; returns TidalDomState. */
+/**
+ * Expression evaluated in the TIDAL page; returns TidalDomState. Everything is read from inside
+ * the footer player: a track's page is its album's page, whose track list has a
+ * `[data-test="duration"]` for every song ahead of the footer's own.
+ */
 export const READ_STATE_JS = `(() => {
   const footer = document.querySelector('[data-test="footer-player"]');
-  const info = document.querySelector('[data-test="track-info"]');
+  const find = (sel) => (footer ? footer.querySelector('[data-test="' + sel + '"]') : null);
+  const info = find('track-info');
   const text = (sel) => {
-    const el = document.querySelector('[data-test="' + sel + '"]');
+    const el = find(sel);
     return el && el.textContent ? el.textContent.trim() : null;
   };
   return {
