@@ -121,7 +121,7 @@
             <h1>{s.party.partyName}</h1>
             <p class="lead">Scan to add songs and vote on what plays next.</p>
             <p class="url" use:fitLine={s.relay.host}>{s.relay.host}</p>
-            <p class="password">Password <span class="code">{s.relay.password.toUpperCase()}</span></p>
+            <p class="password">Password <span class="code" use:fitLine={s.relay.password}>{s.relay.password.toUpperCase()}</span></p>
           </div>
           <div class="qr"><img src={s.relay.qrUrl} alt="" /></div>
         {:else if s.wifi}
@@ -158,7 +158,7 @@
           </p>
         {:else}
           <div class="fit" bind:clientHeight={listHeight}>
-            <ol bind:this={listEl}>
+            <ol bind:this={listEl} style:--index-w="{String(upNext.length).length}ch">
               {#each upNext as item, i (item.id)}
                 <TrackRow
                   index={i + 1}
@@ -216,7 +216,10 @@
   }
 
   /* ---------- now playing ---------- */
-  /* The cover gives way on short screens (it shrinks, staying square); the words never do. */
+  /*
+   * The cover takes the height the words leave, staying square, so the block starts and ends level
+   * with the cards beside it. On short screens it shrinks; the words never do.
+   */
   .now {
     min-width: 0;
     min-height: 0;
@@ -229,13 +232,16 @@
   .np {
     display: flex;
     flex-direction: column;
+    /* Should the cover reach the column's width first, the words stay with the progress bar. */
+    justify-content: flex-end;
     gap: 3.5vmin;
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
   }
   .cover {
-    flex: 0 1 min(52vmin, 100cqi);
+    flex: 1 1 0;
     min-height: 0;
+    max-height: 100cqi;
     aspect-ratio: 1;
     align-self: flex-start;
     border-radius: 0.4rem;
@@ -279,7 +285,6 @@
   .progress {
     flex: none;
     --bar: 0.35rem;
-    max-width: 52rem;
     font-size: 1.125rem;
   }
   .empty-now {
@@ -310,6 +315,7 @@
     display: flex;
     align-items: center;
     gap: 3vmin;
+    container-type: inline-size;
   }
   .join-text {
     flex: 1;
@@ -319,8 +325,9 @@
     gap: 0.75rem;
     container-type: inline-size;
   }
+  /* Smaller in a narrow column, so a one-word name fits (4:3 screens). */
   .join h1 {
-    font-size: 2.25rem;
+    font-size: min(2.25rem, 18cqi);
     line-height: 1.1;
     overflow-wrap: anywhere;
   }
@@ -333,9 +340,10 @@
     font-size: 1.375rem;
     font-weight: 650;
   }
+  /* At most half the card, so the party's name and password beside it never break mid-word. */
   .qr {
     flex: none;
-    width: 30vmin;
+    width: min(30vmin, 50cqi);
     padding: 1.2vmin;
     border-radius: 1vmin;
     background: #fff;
@@ -406,6 +414,8 @@
   /* Typed by guests who don't scan: big, and spaced so letters are easy to tell apart. */
   .password .code {
     display: block;
+    /* Its own width doesn't stretch the column: it shrinks to fit instead (fitLine). */
+    contain: inline-size;
     margin-top: 0.25rem;
     color: var(--text);
     font-size: 2.5rem;
@@ -420,10 +430,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
-    padding-inline: 2vmin;
   }
   .next h3 {
-    padding: 0 0.75rem;
     font-size: 0.875rem;
   }
   .fit {
@@ -436,12 +444,25 @@
     margin: 0;
     padding: 0;
   }
+  /* Rows can't be pointed at here, so they need no room for a hover background. */
+  .next :global(.row) {
+    padding-inline: 0;
+  }
   .next :global(.row:hover) {
     background: none;
   }
+  /* As tall as the three lines beside it: title, artist and whose pick. */
   .next :global(.art) {
-    width: 3rem;
-    height: 3rem;
+    width: 4rem;
+    height: 4rem;
+  }
+  /*
+   * The numbers' column is as wide as the longest one, so they start on the heading's edge and sit
+   * as far from the cover as the cover from the title.
+   */
+  .next :global(.index) {
+    width: var(--index-w);
+    justify-items: end;
   }
   .next {
     --title-size: 1.125rem;
@@ -463,7 +484,7 @@
   }
   .empty,
   .more {
-    padding: 0.5rem 0.75rem;
+    padding-block: 0.5rem;
     color: var(--text-2);
     font-size: 1.0625rem;
   }
@@ -478,8 +499,12 @@
     width: min(48vmin, 100%);
     align-self: center;
   }
+  .idle .side {
+    justify-content: center;
+  }
   .idle .next {
     flex: none;
+    text-align: center;
   }
   .idle .step {
     align-items: center;
@@ -519,10 +544,20 @@
       flex: none;
     }
     .qr {
-      width: 24vmin;
+      width: min(24vmin, 50cqi);
     }
     .step .qr {
       max-width: 24vmin;
+    }
+    /* One column, centred as one group: the words over the join card share its centre. */
+    .display.idle {
+      justify-content: center;
+    }
+    .idle .side {
+      flex: none;
+    }
+    .idle .empty-now {
+      text-align: center;
     }
   }
   /* Portrait tablets: the cover beside the words, so the queue still has room. Tall screens (TVs) keep the big cover. */
