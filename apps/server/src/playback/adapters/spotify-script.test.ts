@@ -121,3 +121,82 @@ describe('SPOTIFY_JXA', () => {
     expect([...spotify.calls, ...quiet.calls]).toEqual(['play spotify:track:abc', 'pause', 'resume']);
   });
 });
+
+const SPOTIFY = 1;
+const KIOSK = 2;
+const TERMINAL = 3;
+
+/**
+ * Runs SPOTIFY_JXA's `play` against stand-ins for Spotify and the Mac's apps, on a clock that the
+ * script's waits move along. Spotify takes the front at the given times (ms after the command),
+ * and an app it's given back to gets it 30 ms later, as on a real Mac.
+ */
+function playOnFakeMac(inFront: number, spotifyTakesFrontAt: number[], arg: string = String(inFront)) {
+  const bundles: Record<number, string> = { [SPOTIFY]: 'com.spotify.client', [KIOSK]: 'com.google.Chrome', [TERMINAL]: 'com.googlecode.iterm2' };
+  let clock = 0;
+  let front = inFront;
+  let arriving: { pid: number; at: number } | null = null;
+  const takes = [...spotifyTakesFrontAt];
+  const gaveBack: string[] = [];
+  const runningApp = (pid: number) => ({
+    isNil: () => !(pid in bundles),
+    bundleIdentifier: bundles[pid],
+    activateWithOptions: () => {
+      gaveBack.push(`${clock} ms`);
+      arriving = { pid, at: clock + 30 };
+      return true;
+    },
+  });
+  const $ = {
+    NSRunningApplication: { runningApplicationWithProcessIdentifier: runningApp },
+    NSWorkspace: {
+      sharedWorkspace: {
+        get frontmostApplication() {
+          return runningApp(front);
+        },
+      },
+    },
+    NSDate: { dateWithTimeIntervalSinceNow: (s: number) => s },
+    NSRunLoop: {
+      currentRunLoop: {
+        runUntilDate: (s: number) => {
+          clock += s * 1000;
+          if (arriving && clock >= arriving.at) {
+            front = arriving.pid;
+            arriving = null;
+          }
+          while (takes.length > 0 && takes[0]! <= clock) {
+            takes.shift();
+            front = SPOTIFY;
+          }
+        },
+      },
+    },
+  };
+  const ObjC = { import: () => {}, unwrap: (v: unknown) => v };
+  const app = { running: () => true, soundVolume: () => 100, playTrack: () => {} };
+  const run = new Function('Application', 'ObjC', '$', 'Date', `${SPOTIFY_JXA}; return run;`)(() => app, ObjC, $, { now: () => clock }) as (
+    argv: string[],
+  ) => string;
+  run(['play', 'spotify:track:abc', arg]);
+  return { gaveBack, front, tookMs: Math.round(clock) };
+}
+
+describe('SPOTIFY_JXA play, which Spotify answers by coming to the front', () => {
+  it('gives the front back each time, and watches for a second after the last', () => {
+    // As Spotify 1.3.12 does over a full-screen party screen.
+    expect(playOnFakeMac(KIOSK, [140, 580])).toEqual({ gaveBack: ['140 ms', '580 ms'], front: KIOSK, tookMs: 1580 });
+  });
+
+  it('leaves the front be when Spotify had it, or no app was given', () => {
+    expect(playOnFakeMac(SPOTIFY, [140])).toMatchObject({ gaveBack: [], tookMs: 0 });
+    expect(playOnFakeMac(TERMINAL, [140], '')).toMatchObject({ gaveBack: [], tookMs: 0 });
+  });
+
+  it('gives up after four seconds if Spotify keeps coming back', () => {
+    const always = Array.from({ length: 40 }, (_, i) => 100 + i * 300);
+    const { gaveBack, tookMs } = playOnFakeMac(TERMINAL, always);
+    expect(tookMs).toBe(4000);
+    expect(gaveBack).toEqual(always.filter((t) => t <= 4000).map((t) => `${t} ms`));
+  });
+});

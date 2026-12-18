@@ -8,10 +8,16 @@ import type { PolledState } from '../end-detector.ts';
  * which launches Spotify even if the script only wanted to check whether it's running.
  * JXA also hands back numbers as JSON, so there's no locale-dependent decimal comma.
  *
- * Commands: `state`, `play <spotify:track:URI>`, `pause`, `resume`. Every command returns
+ * Commands: `state`, `play <spotify:track:URI> [pid]`, `pause`, `resume`. Every command returns
  * `{"running":false}` without touching Spotify when it isn't running. `play` also puts Spotify's
  * own volume at full, as the other players play: the Mac's or the sound system's volume sets the
  * level, and Spotify's loudness normalization (on by default) matches the other songs.
+ *
+ * Spotify comes to the front when it's told to play a track, twice (reading its state, pausing and
+ * resuming leave it be), and the party screen's full-screen space slides away for Spotify's
+ * window. Given the pid of the app that was in front, `play` gives the front back to it each time,
+ * which brings the party screen back. It leaves the front be if Spotify was in front already, or
+ * someone switches to another app meanwhile.
  */
 export const SPOTIFY_JXA = `
 function run(argv) {
@@ -21,6 +27,7 @@ function run(argv) {
   if (cmd === 'play') {
     if (app.soundVolume() !== 100) app.soundVolume = 100;
     app.playTrack(argv[1]);
+    if (argv[2]) giveFrontBack(Number(argv[2]));
   } else if (cmd === 'pause') app.pause();
   else if (cmd === 'resume') app.play();
   if (cmd !== 'state') return JSON.stringify({ running: true });
@@ -33,6 +40,28 @@ function run(argv) {
     } catch (e) {}
   }
   return JSON.stringify(out);
+}
+
+function giveFrontBack(pid) {
+  ObjC.import('AppKit');
+  const isSpotify = (a) => !a.isNil() && ObjC.unwrap(a.bundleIdentifier) === 'com.spotify.client';
+  const back = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+  if (back.isNil() || isSpotify(back)) return;
+  // Spotify takes the front some tens of milliseconds after the command, and again about half a
+  // second later: watch for a second after each time.
+  const start = Date.now();
+  let until = start + 1500;
+  let gaveBackAt = -Infinity;
+  while (Date.now() < Math.min(until, start + 4000)) {
+    // Running the run loop keeps the front app up to date in this script.
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
+    // The front changes some tens of milliseconds after it's given back.
+    if (isSpotify($.NSWorkspace.sharedWorkspace.frontmostApplication) && Date.now() - gaveBackAt > 250) {
+      back.activateWithOptions(0);
+      gaveBackAt = Date.now();
+      until = gaveBackAt + 1000;
+    }
+  }
 }`;
 
 export interface SpotifyTrack {

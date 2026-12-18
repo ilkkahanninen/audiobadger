@@ -103,8 +103,10 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
     this.session = session;
     const uri = `spotify:track:${trackId}`;
     try {
+      // Spotify jumps in front when it plays a track; the play command gives the front back to this app.
+      const front = await frontAppPid();
       await this.open();
-      await this.command('play', uri);
+      await this.command('play', uri, front);
       let sentAt = Date.now();
       let adShown = false;
       const adDeadline = Date.now() + MAX_AD_WAIT_MS;
@@ -127,7 +129,7 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
         if (verdict === 'start-timeout') throw new Error('Spotify did not start playing the track');
         if (sentAt > 0 && Date.now() - sentAt > RESEND_AFTER_MS) {
           sentAt = 0; // only once
-          await this.command('play', uri);
+          await this.command('play', uri, await frontAppPid());
         }
       }
       if (adShown) this.emit('notice', { itemId: item.id, message: null });
@@ -258,8 +260,8 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
   }
 
   /** Sends a command. Does nothing (and doesn't launch Spotify) when Spotify isn't running. */
-  private async command(cmd: 'play' | 'pause' | 'resume', arg?: string): Promise<void> {
-    await run('osascript', ['-l', 'JavaScript', '-e', SPOTIFY_JXA, cmd, ...(arg ? [arg] : [])], { timeoutMs: 10_000 });
+  private async command(cmd: 'play' | 'pause' | 'resume', ...args: (string | number | null)[]): Promise<void> {
+    await run('osascript', ['-l', 'JavaScript', '-e', SPOTIFY_JXA, cmd, ...args.map((a) => String(a ?? ''))], { timeoutMs: 10_000 });
   }
 
   private async appVersion(): Promise<string | undefined> {
@@ -269,6 +271,18 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
     } catch {
       return undefined;
     }
+  }
+}
+
+/** The process id of the app in front, or null if it can't be told. */
+export async function frontAppPid(): Promise<number | null> {
+  try {
+    const { stdout: front } = await run('lsappinfo', ['front'], { timeoutMs: 2000 });
+    const { stdout } = await run('lsappinfo', ['info', '-only', 'pid', front.trim()], { timeoutMs: 2000 });
+    const pid = Number(/\bpid\s*=\s*(\d+)/.exec(stdout)?.[1]);
+    return pid > 0 ? pid : null;
+  } catch {
+    return null;
   }
 }
 

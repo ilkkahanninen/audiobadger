@@ -85,6 +85,21 @@
   exactly after setting it (1.3.12, 2026-12-17). The prefs file's `app.player.volume` lags behind it.
   Loudness normalization isn't in the prefs file while it's at its default (on, Normal: −14 LUFS).
 
+### Spotify and the front app (1.3.12, macOS 27.2, 2026-12-18)
+- `play track` brings Spotify to the front, even when it's running in the background: about
+  140 ms after the command and again about 580 ms after. Reading its state, `pause`, `play`
+  (resume) and setting `sound volume` don't.
+- Over a full-screen Chrome `--kiosk` window, Spotify coming to the front slides the kiosk's space
+  away for Spotify's window.
+- From `osascript`, `NSRunningApplication.runningApplicationWithProcessIdentifier(pid)
+  .activateWithOptions(0)` gives the front back to the app that had it, kiosk included. It has to
+  be done each time Spotify takes the front.
+- In a JXA script, `NSWorkspace.sharedWorkspace.frontmostApplication` stays as it was when the
+  script started unless the run loop runs
+  (`$.NSRunLoop.currentRunLoop.runUntilDate(...)`).
+- JXA calls an Objective-C method without arguments by reading it (`app.hide`, not `app.hide()`).
+- `lsappinfo front`, then `lsappinfo info -only pid <ASN>`, gives the front app's pid from the shell.
+
 ## Search APIs (2026-12-06)
 
 Guests' search covers YouTube and SoundCloud (yt-dlp), Roon and TIDAL. What was tried:

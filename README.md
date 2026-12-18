@@ -250,6 +250,11 @@ so AudioBadger pauses it just before the end. It also turns Spotify's volume up 
 song (see [Volume and loudness](#volume-and-loudness)). When Spotify can't play a song, it's played
 from YouTube instead (this can be turned off in Settings).
 
+Spotify comes to the front when it starts a song, which would slide the party screen away.
+AudioBadger gives the front straight back to the app that had it, so the party screen may only
+flicker as a Spotify song starts. With two screens, keep Spotify's window on the screen that
+doesn't show the party screen.
+
 ### TIDAL
 
 1. On the host page, open **Music sources** and press **Connect TIDAL**. This restarts the TIDAL app
