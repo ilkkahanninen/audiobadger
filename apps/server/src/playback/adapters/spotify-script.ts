@@ -9,15 +9,19 @@ import type { PolledState } from '../end-detector.ts';
  * JXA also hands back numbers as JSON, so there's no locale-dependent decimal comma.
  *
  * Commands: `state`, `play <spotify:track:URI>`, `pause`, `resume`. Every command returns
- * `{"running":false}` without touching Spotify when it isn't running.
+ * `{"running":false}` without touching Spotify when it isn't running. `play` also puts Spotify's
+ * own volume at full, as the other players play: the Mac's or the sound system's volume sets the
+ * level, and Spotify's loudness normalization (on by default) matches the other songs.
  */
 export const SPOTIFY_JXA = `
 function run(argv) {
   const app = Application('Spotify');
   if (!app.running()) return JSON.stringify({ running: false });
   const cmd = argv[0];
-  if (cmd === 'play') app.playTrack(argv[1]);
-  else if (cmd === 'pause') app.pause();
+  if (cmd === 'play') {
+    if (app.soundVolume() !== 100) app.soundVolume = 100;
+    app.playTrack(argv[1]);
+  } else if (cmd === 'pause') app.pause();
   else if (cmd === 'resume') app.play();
   if (cmd !== 'state') return JSON.stringify({ running: true });
   const out = { running: true, state: app.playerState(), positionMs: 0, track: null };

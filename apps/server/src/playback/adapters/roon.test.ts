@@ -20,7 +20,6 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
   plays: string[] = [];
   controls: string[] = [];
   settingsChanges: unknown[] = [];
-  volumes: number[] = [];
   /** How many "Play Now" commands get stuck, like the first one after a device wakes up. */
   stuck = 0;
   private readonly map = new Map<string, RoonZone>([
@@ -32,7 +31,6 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
         state: 'stopped',
         nowPlaying: null,
         settings: { loop: 'disabled', shuffle: false, autoRadio: true },
-        volume: { outputId: 'out-1', min: -80, max: 0, step: 0.5, value: -20 },
       },
     ],
   ]);
@@ -65,9 +63,6 @@ class FakeRoon extends EventEmitter<{ changed: []; zone: [RoonZone] }> implement
     this.settingsChanges.push(settings);
     const z = this.map.get(ZONE)!;
     this.set({ settings: { ...z.settings, loop: settings.loop ?? z.settings.loop, autoRadio: settings.auto_radio ?? z.settings.autoRadio } });
-  }
-  async setVolume(_outputId: string, value: number) {
-    this.volumes.push(value);
   }
 
   set(patch: Partial<RoonZone>) {
@@ -305,13 +300,6 @@ describe('RoonAdapter', () => {
     roon.remove();
     await wait(30);
     expect(errors).toEqual(['The Roon zone went away.']);
-  });
-
-  it('maps the zone’s volume to 0–100', async () => {
-    const { roon, adapter } = setup();
-    expect(adapter.volume()).toBe(75);
-    await adapter.setVolume(50);
-    expect(roon.volumes).toEqual([-40]);
   });
 
   it('explains what’s missing on the Music sources page', async () => {

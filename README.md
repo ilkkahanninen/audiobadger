@@ -45,7 +45,7 @@ add songs and vote on what plays next. The music comes out of the laptop, or a R
 
 ## Requirements
 
-- macOS (Spotify and TIDAL control and system volume use macOS features)
+- macOS (Spotify and TIDAL control use macOS features)
 - Node.js 22 or newer
 - Homebrew packages: `brew install mpv ffmpeg yt-dlp`
 - Optional: the Spotify desktop app, logged in (a free account works, with ads)
@@ -215,6 +215,23 @@ SoundCloud lets only its subscribers play some songs in full, many major-label r
 them. Without an account, only a 30-second preview of these can be played, so they can't be added:
 search leaves them out, and a link to one is refused.
 
+### Volume and loudness
+
+Set the volume with the Mac's volume keys or the sound system's controls. AudioBadger keeps the
+songs about as loud as one another, whichever player plays them:
+
+- **Downloaded songs and uploads** are measured with ffmpeg (EBU R128 loudness and true peak) as
+  they're added, and mpv turns each one up or down to −14 LUFS. That's the level Spotify's and
+  TIDAL's loudness normalization play at. A quiet song is turned up only as far as its peaks allow,
+  so it doesn't clip. A song added before AudioBadger did this is measured when it next plays: the
+  host page says "Evening out its loudness…" for the second or so that takes.
+- **Spotify and TIDAL** play at their own full volume. AudioBadger turns each one up to full when it
+  starts a song in it, and takes TIDAL off mute. Keep their loudness normalization on, as it is by
+  default: in Spotify, Settings → Normalize volume, with the volume level at **Normal**; in TIDAL,
+  its loudness normalization setting.
+- **Roon** plays at the zone's own volume, and AudioBadger doesn't change it. Turn on Roon's volume
+  leveling for the zone to even out its songs.
+
 ### Spotify
 
 1. Install the Spotify desktop app and log in. Free accounts work, but Spotify plays ads between
@@ -229,8 +246,9 @@ search leaves them out, and a link to one is refused.
 If Spotify isn't running, AudioBadger starts it in the background when a Spotify song is up.
 It controls Spotify through the app's scripting interface (`spotify-script.ts`), not its UI,
 so app updates are unlikely to break it. Spotify continues with the rest of the album after a song,
-so AudioBadger pauses it just before the end. When Spotify can't play a song, it's played from
-YouTube instead (this can be turned off in Settings).
+so AudioBadger pauses it just before the end. It also turns Spotify's volume up to full before each
+song (see [Volume and loudness](#volume-and-loudness)). When Spotify can't play a song, it's played
+from YouTube instead (this can be turned off in Settings).
 
 ### TIDAL
 
@@ -238,6 +256,9 @@ YouTube instead (this can be turned off in Settings).
    with remote control enabled (`--remote-debugging-port=9223`, reachable only from the laptop itself).
 2. In TIDAL's settings, turn **Autoplay** off. AudioBadger also pauses TIDAL at the end of each
    track, so nothing extra plays, but the last fraction of a second may get cut.
+
+Before each song, AudioBadger turns TIDAL's volume up to full with the volume slider in TIDAL's
+player bar, so the slider shows for a moment.
 
 AudioBadger drives TIDAL through its UI, so a TIDAL app update can break it. Everything that
 depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
@@ -291,7 +312,8 @@ While Roon is on, every song plays in the zone:
 - AudioBadger uses "Play Now", which replaces the zone's queue, and turns off Roon Radio and repeat
   for the zone while it plays. They're turned back on when Roon is turned off, another zone is
   picked, or AudioBadger quits.
-- The host page's volume slider controls the zone's volume.
+- AudioBadger leaves the zone's volume alone: set it in Roon or on the sound system. Uploads and
+  YouTube songs that play through Roon are evened out by Roon's volume leveling, not AudioBadger's.
 - If Roon or the zone goes away, songs play the usual way on the laptop.
 
 A device waking from standby can take 20 seconds to start the first song. The host page, the party

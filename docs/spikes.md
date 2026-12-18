@@ -10,6 +10,17 @@
 
 ## mpv
 - v0.42.0 installed with Homebrew.
+- `volume-gain` (dB, −96 to 12 by default) turns the next file up or down on top of `--volume=100`;
+  set it with `set_property` before `loadfile`.
+
+## ffmpeg loudness (9.1, 2026-12-18)
+- `-af ebur128=peak=true:framelog=quiet -f null -` prints a summary on stderr with `I: -6.9 LUFS`
+  and `Peak: 1.6 dBFS` (true peak). About 165× real time: 1.3 s for a 3.6-minute song.
+  `peak=sample` is quicker (0.47 s), but its peaks miss inter-sample overs.
+- `loudnorm`'s first pass measures the same, but is about 5× slower (7.2 s for that song).
+- Silence measures `I: -70.0 LUFS` and `Peak: -inf dBFS`.
+- YouTube downloads at a party ran up to −6.9 LUFS, about 7 dB louder than Spotify's and TIDAL's
+  −14 LUFS.
 
 ## TIDAL desktop (2.48.0, Electron 43.8.3)
 - `osascript -e 'quit app "TIDAL"'`, then `open -a TIDAL --args --remote-debugging-port=9223`.
@@ -30,6 +41,20 @@
 - Controls: `[data-test="pause"]` while playing, `[data-test="play"]` while paused.
 - `window.nativeInterface.playback` exists (`sendPlayerCommand`, ...). It's unused, but could
   replace DOM clicks later.
+
+### TIDAL 2.49.0 (2026-12-17)
+- `/track/ID` lands on the album page, whose track list rows have their own
+  `[data-test="duration"]`, so state must be read inside `[data-test="footer-player"]`. The
+  footer's `[data-test="progress-bar"]` (`role="slider"`) has `aria-valuenow`/`aria-valuemax` in
+  milliseconds, updated about once a second.
+- Volume: `[data-test="volume"]` in the footer is a `role="switch"`, `aria-checked="false"` while
+  muted, and clicking it toggles mute. Hovering it mounts an `<input type="range" min=0 max=100>`
+  in the footer, labelled "Volume" in the app's language. Focusing it and pressing End sets 100
+  (under 100 ms); moving the pointer away hides it within half a second.
+- TIDAL keeps the volume in IndexedDB `localforage`/`keyvaluepairs`, as
+  `_TIDAL_<userId>volumeSettings` `{"mute":false,"volume":100,"volumeUnmute":73}`, and its other
+  settings (like `audioNormalization: "ALBUM"`, `autoPlay`) in `_TIDAL_<userId>settings`.
+  `window.nativeInterface.userSettings` holds only the app shell's settings.
 
 ## Spotify desktop (1.3.12.2781, free account, 2026-12-05)
 - The app has a scripting dictionary (`sdef /Applications/Spotify.app`): `play track "spotify:track:ID"`,
@@ -56,6 +81,9 @@
   Accessibility permission.
 - `open -g -a /Applications/Spotify.app` starts it in the background. `play track` works right
   after it accepts commands.
+- `sound volume` (JXA `app.soundVolume()`, writable, 0–100) is Spotify's own volume, read back
+  exactly after setting it (1.3.12, 2026-12-17). The prefs file's `app.player.volume` lags behind it.
+  Loudness normalization isn't in the prefs file while it's at its default (on, Normal: −14 LUFS).
 
 ## Search APIs (2026-12-06)
 

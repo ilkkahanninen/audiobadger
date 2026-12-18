@@ -16,7 +16,6 @@ import {
   roonAddSchema,
   searchSchema,
   settingsSchema,
-  volumeSchema,
   voteSchema,
   type Settings,
 } from '@badger/shared';
@@ -46,9 +45,6 @@ export interface RouteDeps {
   kiosk: KioskDisplay;
   guestListener: GuestListener;
   relay: Pick<RelayClient, 'unlock'>;
-  refreshVolume: () => Promise<void>;
-  /** Sets the Mac's volume, or the Roon zone's while songs play through Roon. */
-  setVolume: (volume: number) => Promise<void>;
   settingsChanged: (patch: Partial<Settings>) => void;
   /** Artwork of a song found by searching Roon; null when Roon is off or has none. */
   roonImage: (key: string) => Promise<{ contentType: string; data: Buffer } | null>;
@@ -329,12 +325,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     // Guests typed too many wrong passwords and the relay paused password logins: the host lifts it.
     host.post('/api/host/relay/unlock', async () => {
       deps.relay.unlock();
-      return { ok: true };
-    });
-    host.post('/api/host/volume', async (req) => {
-      const { volume } = volumeSchema.parse(req.body);
-      await deps.setVolume(volume);
-      await deps.refreshVolume();
       return { ok: true };
     });
     host.delete('/api/host/queue/:id', async (req) => {

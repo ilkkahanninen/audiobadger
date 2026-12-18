@@ -234,20 +234,6 @@ export class RoonAdapter extends EventEmitter<AdapterEvents> implements PlayerAd
     }
   }
 
-  /** The zone's volume as 0–100, or null if it can't be changed. */
-  volume(): number | null {
-    const v = this.client.zone(this.settings().roonZoneId)?.volume;
-    if (!v) return null;
-    return Math.round(((v.value - v.min) / (v.max - v.min)) * 100);
-  }
-
-  async setVolume(percent: number): Promise<void> {
-    const v = this.client.zone(this.settings().roonZoneId)?.volume;
-    if (!v) return;
-    const raw = v.min + (Math.max(0, Math.min(100, percent)) / 100) * (v.max - v.min);
-    await this.client.setVolume(v.outputId, Math.min(v.max, Math.max(v.min, Math.round(raw / v.step) * v.step)));
-  }
-
   // ---------- internals ----------
 
   /** Roon Radio would start something after our song, and repeat would play it again. */

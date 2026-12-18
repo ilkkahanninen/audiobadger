@@ -21,7 +21,6 @@
   let tab = $state<Tab>('queue');
   let selectedUrl = $state<string | null>(null);
   let error = $state<string | null>(null);
-  let volumeDraft = $state<number | null>(null);
   let screenId = $state<number | null>(null);
   let opening = $state(false);
   type JoinView = 'internet' | 'app' | 'wifi';
@@ -36,13 +35,6 @@
   const chosenScreen = $derived(screenId ?? display?.screens.find((x) => !x.main)?.id ?? display?.screens[0]?.id ?? null);
   const browserTabUrl = $derived(`/display?join=${encodeURIComponent(guestUrl)}`);
   const playing = $derived(s?.playback.state === 'playing' || s?.playback.state === 'starting');
-  const volume = $derived(volumeDraft ?? s?.volume ?? null);
-  // While songs play through Roon, the slider sets the zone's volume.
-  const volumeLabel = $derived.by(() => {
-    if (!s?.settings.roonEnabled || !s.sources.find((x) => x.id === 'roon')?.ok) return 'Volume of this Mac';
-    const zone = s.roon.zones.find((z) => z.id === s.settings.roonZoneId);
-    return zone ? `Volume of ${zone.name} in Roon` : 'Volume';
-  });
   const queueMs = $derived(s ? s.party.queue.reduce((sum, q) => sum + (q.durationMs ?? 0), 0) : 0);
   const online = $derived(s ? s.users.filter((u) => u.online).length : 0);
   const problems = $derived(s ? s.sources.filter((x) => !x.ok && !x.disabled).length : 0);
@@ -83,16 +75,6 @@
 
   const togglePlay = () => act(() => api.post(playing ? '/api/host/pause' : '/api/host/play'));
   const skip = () => act(() => api.post('/api/host/skip'));
-
-  let volumeTimer: ReturnType<typeof setTimeout> | undefined;
-  function setVolume(v: number) {
-    volumeDraft = v;
-    clearTimeout(volumeTimer);
-    volumeTimer = setTimeout(async () => {
-      await act(() => api.post('/api/host/volume', { volume: v }));
-      volumeDraft = null;
-    }, 150);
-  }
 
   function pickNote(item: {
     addedBy: { nickname: string };
@@ -378,21 +360,6 @@
       <div class="extras">
         {#if np && np.skipVotes > 0}
           <span class="skips">{np.skipVotes}/{np.skipNeeded} skip votes</span>
-        {/if}
-        {#if volume !== null}
-          <label class="volume" title={volumeLabel}>
-            <Icon name="volume" size={20} />
-            <span class="visually-hidden">{volumeLabel}</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={volume}
-              style:--fill="{volume}%"
-              oninput={(e) => setVolume(Number(e.currentTarget.value))}
-            />
-            <span class="num">{volume}</span>
-          </label>
         {/if}
       </div>
     </footer>
@@ -804,20 +771,6 @@
   .skips {
     font-size: 0.75rem;
     color: var(--text-2);
-  }
-  .volume {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    color: var(--text-2);
-  }
-  .volume input {
-    width: 7.5rem;
-  }
-  .num {
-    width: 2ch;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
   }
 
   /* ---------- narrow windows: sidebar on top, player bar at the bottom ---------- */

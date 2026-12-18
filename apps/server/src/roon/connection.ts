@@ -14,15 +14,13 @@ export interface RoonZone {
   state: RoonZoneState;
   nowPlaying: { title: string; artist: string; positionMs: number | null; lengthMs: number | null } | null;
   settings: { loop: 'loop' | 'loop_one' | 'disabled'; shuffle: boolean; autoRadio: boolean };
-  /** The first output's volume; null if it can't be changed. */
-  volume: { outputId: string; min: number; max: number; step: number; value: number } | null;
 }
 
 /** Where to search: Roon's whole catalog (library and linked services like TIDAL), or the library only. */
 export type RoonScope = 'catalog' | 'library';
 
 /** What the Roon player needs from a Roon Core; the Core connection, or a fake in tests. */
-/** `changed`: pairing or the list of zones changed. `zone`: a zone's state, song, position or volume changed. */
+/** `changed`: pairing or the list of zones changed. `zone`: a zone's state, song or position changed. */
 export interface RoonClient extends EventEmitter<{ changed: []; zone: [RoonZone] }> {
   readonly paired: boolean;
   readonly coreName: string | null;
@@ -36,7 +34,6 @@ export interface RoonClient extends EventEmitter<{ changed: []; zone: [RoonZone]
   playTrack(zoneId: string, query: string, scope: RoonScope, choose: (tracks: RoonTrack[]) => RoonTrack | null): Promise<RoonTrack | null>;
   control(zoneId: string, control: 'play' | 'pause'): Promise<void>;
   changeSettings(zoneId: string, settings: { loop?: 'loop' | 'loop_one' | 'disabled'; auto_radio?: boolean }): Promise<void>;
-  setVolume(outputId: string, value: number): Promise<void>;
 }
 
 interface Logger {
@@ -153,10 +150,6 @@ export class RoonConnection extends EventEmitter<{ changed: []; zone: [RoonZone]
 
   changeSettings(zoneId: string, settings: { loop?: 'loop' | 'loop_one' | 'disabled'; auto_radio?: boolean }): Promise<void> {
     return this.call((t, cb) => t.change_settings(zoneId, settings, cb));
-  }
-
-  setVolume(outputId: string, value: number): Promise<void> {
-    return this.call((t, cb) => t.change_volume(outputId, 'absolute', value, cb));
   }
 
   // ---------- internals ----------
@@ -290,8 +283,6 @@ const seconds = (s: number | null | undefined) => (typeof s === 'number' ? s * 1
 function toZone(z: RoonApiTransport.Zone): RoonZone {
   const np = z.now_playing;
   const lines = np?.three_line ?? np?.two_line ?? np?.one_line;
-  const output = z.outputs.find((o) => o.volume && o.volume.max > o.volume.min);
-  const v = output?.volume;
   return {
     id: z.zone_id,
     name: z.display_name,
@@ -310,6 +301,5 @@ function toZone(z: RoonApiTransport.Zone): RoonZone {
       shuffle: z.settings?.shuffle ?? false,
       autoRadio: z.settings?.auto_radio ?? false,
     },
-    volume: output && v ? { outputId: output.output_id, min: v.min, max: v.max, step: v.step || 1, value: v.value } : null,
   };
 }

@@ -66,6 +66,12 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE queue_items ADD COLUMN sites TEXT NOT NULL DEFAULT 'any';
   `,
+  // A file's gain to the party's loudness (media/loudness.ts), in dB; null until it's measured.
+  // Files are always evened out now, so the setting that turned it on goes.
+  `
+  ALTER TABLE queue_items ADD COLUMN gain_db REAL;
+  DELETE FROM settings WHERE key = 'normalizeLoudness';
+  `,
 ];
 
 export function openDb(path: string): DB {

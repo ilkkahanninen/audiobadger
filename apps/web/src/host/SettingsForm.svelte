@@ -316,10 +316,6 @@
       <input type="checkbox" class="switch" bind:checked={draft.youtubeFallback} />
     </label>
     <label class="row">
-      <span>Even out loudness of downloaded songs</span>
-      <input type="checkbox" class="switch" bind:checked={draft.normalizeLoudness} />
-    </label>
-    <label class="row">
       <span>When the queue runs out, play songs from earlier</span>
       <input type="checkbox" class="switch" bind:checked={draft.fillWithPastSongs} />
     </label>

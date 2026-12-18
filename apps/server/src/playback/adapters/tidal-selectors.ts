@@ -8,6 +8,10 @@ export const TIDAL_PAGE_HOST = 'desktop.tidal.com';
 export const trackRow = (trackId: string) => `[data-test="tracklist-row"][data-track-id="${trackId}"]`;
 export const PAUSE_BUTTON = '[data-test="footer-player"] [data-test="pause"]';
 export const PLAY_BUTTON = '[data-test="footer-player"] [data-test="play"]';
+/** Mutes and unmutes: `aria-checked="false"` while muted. Hovering it shows VOLUME_SLIDER. */
+export const VOLUME_BUTTON = '[data-test="footer-player"] [data-test="volume"]';
+/** TIDAL's own volume, 0–100. It's there only while the pointer is over VOLUME_BUTTON, and its label is translated, so it's found by its type. */
+export const VOLUME_SLIDER = '[data-test="footer-player"] input[type="range"]';
 
 export interface TidalDomState {
   trackId: string | null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAd, isWantedTrack, parseSpotifyState, toPolledState } from './spotify-script.ts';
+import { isAd, isWantedTrack, parseSpotifyState, SPOTIFY_JXA, toPolledState } from './spotify-script.ts';
 
 // Shaped like real output of SPOTIFY_JXA from Spotify 1.3.12.
 const PLAYING = JSON.stringify({
@@ -79,5 +79,45 @@ describe('toPolledState', () => {
     expect(toPolledState(parseSpotifyState(PLAYING), { trackId: 'other', title: 'Other', artist: null }).trackId).toBe(
       'spotify:track:3X4r1d2VDYjgPYjAEjbEM7',
     );
+  });
+});
+
+/**
+ * Runs SPOTIFY_JXA against a stand-in for Spotify's scripting interface, which reads a property by
+ * calling it (`app.soundVolume()`) and sets it by assigning (`app.soundVolume = 100`).
+ */
+function fakeSpotify(volume: number) {
+  const calls: string[] = [];
+  const app = {
+    running: () => true,
+    playTrack: (uri: string) => calls.push(`play ${uri}`),
+    pause: () => calls.push('pause'),
+    play: () => calls.push('resume'),
+  };
+  Object.defineProperty(app, 'soundVolume', {
+    get: () => () => volume,
+    set: (v: number) => {
+      volume = v;
+      calls.push(`volume ${v}`);
+    },
+  });
+  const run = new Function('Application', `${SPOTIFY_JXA}; return run;`)(() => app) as (argv: string[]) => string;
+  return { run, calls };
+}
+
+describe('SPOTIFY_JXA', () => {
+  it('turns Spotify up to full before it plays a song', () => {
+    const spotify = fakeSpotify(15);
+    expect(JSON.parse(spotify.run(['play', 'spotify:track:abc']))).toEqual({ running: true });
+    expect(spotify.calls).toEqual(['volume 100', 'play spotify:track:abc']);
+  });
+
+  it('leaves the volume alone when it’s full already, and when pausing or resuming', () => {
+    const spotify = fakeSpotify(100);
+    spotify.run(['play', 'spotify:track:abc']);
+    const quiet = fakeSpotify(40);
+    quiet.run(['pause']);
+    quiet.run(['resume']);
+    expect([...spotify.calls, ...quiet.calls]).toEqual(['play spotify:track:abc', 'pause', 'resume']);
   });
 });

@@ -43,10 +43,12 @@ export interface QueueItem {
   endedAt: number | null;
   /** Which pages yt-dlp may open to download it: only known sites, when a guest over the Internet added it. */
   sites: Sites;
+  /** How much to turn its file up or down (dB) to play at the party's loudness; null until it's measured. */
+  gainDb: number | null;
 }
 
-export type NewQueueItem = Omit<QueueItem, 'id' | 'startedAt' | 'endedAt' | 'error' | 'fallback' | 'sites'> &
-  Partial<Pick<QueueItem, 'error' | 'fallback' | 'sites'>>;
+export type NewQueueItem = Omit<QueueItem, 'id' | 'startedAt' | 'endedAt' | 'error' | 'fallback' | 'sites' | 'gainDb'> &
+  Partial<Pick<QueueItem, 'error' | 'fallback' | 'sites' | 'gainDb'>>;
 
 const ITEM_COLUMNS: Record<keyof QueueItem, string> = {
   id: 'id',
@@ -68,6 +70,7 @@ const ITEM_COLUMNS: Record<keyof QueueItem, string> = {
   startedAt: 'started_at',
   endedAt: 'ended_at',
   sites: 'sites',
+  gainDb: 'gain_db',
 };
 
 const ITEM_SELECT = `SELECT ${Object.entries(ITEM_COLUMNS)

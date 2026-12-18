@@ -1,10 +1,11 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { AppConfig } from '../config.ts';
 import { openDb } from '../db/db.ts';
 import { Store } from '../db/store.ts';
+import { LoudnessGains, type Loudness } from '../media/loudness.ts';
 import { YtDlpError, type YtDlp, type YtInfo, type YtSearchResult } from '../media/ytdlp.ts';
 import type { Collection } from '../resolve/collections.ts';
 import { SourceMonitor } from '../sources.ts';
@@ -56,7 +57,7 @@ function song(id: string): YtInfo {
   return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false, previewOnly: false };
 }
 
-function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}) {
+function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}, gains?: (store: Store) => LoudnessGains) {
   const store = new Store(openDb(':memory:'));
   const resolve = vi.fn(async (url: string): Promise<YtInfo | { playlist: Collection }> =>
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
@@ -67,9 +68,14 @@ function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}
   const ytdlp = { resolve, download, search, version: async () => '1' } as unknown as YtDlp;
   const dir = mkdtempSync(join(tmpdir(), 'audiobadger-test-'));
   const config = { mediaDir: dir, uploadsDir: dir, port: 0 } as AppConfig;
-  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, { nativeCheck, nativeRetryMs: [1, 1, 1], searchers });
+  const queue = new QueueService(store, config, ytdlp, new SourceMonitor(ytdlp, []), silent, {
+    nativeCheck,
+    nativeRetryMs: [1, 1, 1],
+    searchers,
+    gains: gains?.(store) ?? null,
+  });
   const user = store.createUser('ann', 'hash-ann');
-  return { store, queue, resolve, download, search, user };
+  return { store, queue, resolve, download, search, user, dir };
 }
 
 const found: YtSearchResult[] = [
@@ -520,3 +526,59 @@ describe('guests over the Internet', () => {
     expect((await queue.addAgain(bob, item.id)).item.sites).toBe('any');
   });
 });
+
+describe('loudness', () => {
+  /** Measures every file as -7 LUFS, a loud master: its gain to the party's -14 is -7 dB. */
+  function measured() {
+    const waiting: (() => void)[] = [];
+    const measure = vi.fn((_path: string) => new Promise<Loudness>((resolve) => waiting.push(() => resolve({ integratedLufs: -7, truePeakDb: 0 }))));
+    return { measure, finish: () => waiting.splice(0).forEach((f) => f()) };
+  }
+
+  it('is measured before a download is queued', async () => {
+    const { measure, finish } = measured();
+    const { store, queue, download, user } = setup(null, {}, (store) => new LoudnessGains(store, silent, measure));
+    download.mockImplementationOnce(async (_url, outBase) => `${outBase}.webm`);
+    const { item } = await queue.addLink(user, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
+    await vi.waitFor(() => expect(measure).toHaveBeenCalledWith(expect.stringMatching(/item-\d+\.webm$/)));
+    expect(store.getItem(item.id)!.status).toBe('pending');
+    finish();
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', gainDb: -7 }));
+  });
+
+  it('doesn’t hold up an upload, and a song added again from it keeps its gain', async () => {
+    const { measure, finish } = measured();
+    const { store, queue, user, dir } = setup(null, {}, (store) => new LoudnessGains(store, silent, measure));
+    const path = join(dir, 'upload.wav');
+    writeFileSync(path, silentWav(2));
+    const item = await queue.addUpload(user, path, 'Someone - Song.wav');
+    expect(item).toMatchObject({ status: 'queued', gainDb: null });
+    finish();
+    await vi.waitFor(() => expect(store.getItem(item.id)!.gainDb).toBe(-7));
+
+    store.updateItem(item.id, { status: 'played' });
+    const bob = store.createUser('bob', 'hash-bob');
+    const { item: again } = await queue.addAgain(bob, item.id);
+    expect(again.gainDb).toBe(-7);
+    expect(measure).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Two seconds of 16-bit mono silence as a WAV file, enough to pass as an upload. */
+function silentWav(seconds: number): Buffer {
+  const bytes = 44_100 * 2 * seconds;
+  const out = Buffer.alloc(44 + bytes);
+  out.write('RIFF', 0);
+  out.writeUInt32LE(36 + bytes, 4);
+  out.write('WAVEfmt ', 8);
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20);
+  out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(44_100, 24);
+  out.writeUInt32LE(88_200, 28);
+  out.writeUInt16LE(2, 32);
+  out.writeUInt16LE(16, 34);
+  out.write('data', 36);
+  out.writeUInt32LE(bytes, 40);
+  return out;
+}

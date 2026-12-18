@@ -8,8 +8,6 @@ import type { QueueItem } from '../../db/store.ts';
 import { run } from '../../media/proc.ts';
 import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
 
-const NORMALIZE_FILTER = 'lavfi=[dynaudnorm=f=250:g=15:p=0.9]';
-
 interface Pending {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
@@ -31,12 +29,18 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
   private duration: number | null = null;
   private paused = false;
   private lastProgressEmit = 0;
-  private normalize = false;
+  /** The song play() is starting, until stop(): a stop while it waits calls the start off. */
+  private wanted: number | null = null;
   private readonly socketPath: string;
 
+  /**
+   * `gainOf` gives each song's gain to the party's loudness, in dB (LoudnessGains): files play at
+   * full volume, turned up or down by it, as loud as songs in the Spotify and TIDAL apps.
+   */
   constructor(
     runtimeDir: string,
     private readonly extraArgs: string[] = [],
+    private readonly gainOf: (item: QueueItem) => Promise<number> = async () => 0,
   ) {
     super();
     this.socketPath = join(runtimeDir, 'mpv.sock');
@@ -58,14 +62,21 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
     }
   }
 
-  async setNormalize(on: boolean): Promise<void> {
-    this.normalize = on;
-    if (this.socket) await this.command(['set_property', 'af', on ? NORMALIZE_FILTER : '']).catch(() => {});
-  }
-
   async play(item: QueueItem): Promise<void> {
     if (!item.filePath) throw new AdapterUnavailableError('Item has no file.');
+    this.wanted = item.id;
     await this.ensureRunning();
+    // Measured when the song was added. One from before that is measured now, which takes a
+    // while for a long one.
+    const slow = setTimeout(() => this.emit('status', { itemId: item.id, message: 'Evening out its loudness…' }), 1000);
+    let gain: number;
+    try {
+      gain = await this.gainOf(item);
+    } finally {
+      clearTimeout(slow);
+    }
+    if (this.wanted !== item.id) throw new Error('Playback was stopped');
+    await this.command(['set_property', 'volume-gain', gain]);
     this.currentItemId = item.id;
     this.position = 0;
     this.duration = item.durationMs ? item.durationMs / 1000 : null;
@@ -119,12 +130,14 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
   }
 
   async stop(): Promise<void> {
+    this.wanted = null;
     this.currentItemId = null;
     this.entries.clear();
     if (this.socket) await this.command(['stop']).catch(() => {});
   }
 
   async dispose(): Promise<void> {
+    this.wanted = null;
     this.currentItemId = null;
     if (this.socket) await this.command(['quit']).catch(() => {});
     this.socket?.destroy();
@@ -153,10 +166,10 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
       '--no-terminal',
       '--audio-display=no',
       '--keep-open=no',
+      // Full volume, as the Spotify and TIDAL apps play: the Mac's or the sound system's volume sets the level.
       '--volume=100',
       `--input-ipc-server=${this.socketPath}`,
     ];
-    if (this.normalize) args.push(`--af=${NORMALIZE_FILTER}`);
     args.push(...this.extraArgs);
     const proc = spawn('mpv', args, { stdio: 'ignore' });
     this.proc = proc;

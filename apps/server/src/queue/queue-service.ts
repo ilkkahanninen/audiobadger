@@ -7,6 +7,7 @@ import { parseLink, supportedSite, type CollectionView, type SearchResultView, t
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
+import type { LoudnessGains } from '../media/loudness.ts';
 import { decodeLinkPart, NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
 import { YtDlpError, type SearchSite, type Sites, type YtDlp, type YtSearchResult } from '../media/ytdlp.ts';
@@ -72,6 +73,8 @@ export interface QueueServiceOptions {
   /** Pauses between checks of a song that can't play as it is yet. */
   nativeRetryMs?: readonly number[];
   searchers?: Searchers;
+  /** Measures files' loudness as they're ready, so they play as loud as the rest. */
+  gains?: LoudnessGains | null;
 }
 
 const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube', soundcloud: 'SoundCloud' };
@@ -138,6 +141,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   private readonly nativeCheck: NativeCheck | null;
   private readonly nativeRetryMs: readonly number[];
   private readonly searchers: Searchers;
+  private readonly gains: LoudnessGains | null;
 
   constructor(
     private readonly store: Store,
@@ -151,6 +155,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     this.nativeCheck = options.nativeCheck ?? null;
     this.nativeRetryMs = options.nativeRetryMs ?? NATIVE_RETRY_MS;
     this.searchers = options.searchers ?? {};
+    this.gains = options.gains ?? null;
   }
 
   /** Resumes downloads interrupted by a restart. */
@@ -327,9 +332,12 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         artist: item.artist,
         artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : null,
         durationMs: item.durationMs,
+        // A copy of the same file, so it's as loud.
+        gainDb: item.gainDb,
         status: 'queued',
         addedAt: Date.now(),
       });
+      if (!result.duplicate) this.measureLater(result.item);
       return result;
     } finally {
       // The copy isn't needed when the song was added meanwhile, or the guest's limit was reached.
@@ -360,6 +368,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         status: 'queued',
         addedAt: Date.now(),
       });
+      this.measureLater(item);
       return item;
     } catch (err) {
       await rm(path, { force: true });
@@ -677,6 +686,8 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       throw new Error(`Nothing to prepare for ${item.sourceKind}`);
     }
 
+    if (this.gains) patch.gainDb = await this.gains.ofFile(filePath);
+
     // The item may have been removed while downloading.
     const fresh = this.store.getItem(itemId);
     if (fresh?.status !== 'pending') {
@@ -684,6 +695,11 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       return;
     }
     this.store.updateItem(itemId, { ...patch, filePath, playKind: 'file', status: 'queued' });
+  }
+
+  /** Measures an uploaded file's loudness without holding up the upload: it can play before it's done (see LoudnessGains). */
+  private measureLater(item: QueueItem): void {
+    void this.gains?.of(item);
   }
 
   /**

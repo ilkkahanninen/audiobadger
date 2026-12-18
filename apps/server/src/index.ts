@@ -13,6 +13,7 @@ import { KioskDisplay } from './display/kiosk.ts';
 import { Store, type QueueItem } from './db/store.ts';
 import { GuestListener } from './http/guest-listener.ts';
 import { currentUser, isHostRequest, isLoopback, isRelayed, registerRoutes } from './http/routes.ts';
+import { LoudnessGains } from './media/loudness.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
 import { MpvAdapter } from './playback/adapters/mpv.ts';
@@ -24,7 +25,6 @@ import { PlaybackController } from './playback/controller.ts';
 import { relayTarget } from './relay/local-proxy.ts';
 import { RelayClient, type RelayConfig } from './relay/relay-client.ts';
 import { FillerPicker } from './playback/filler.ts';
-import { getSystemVolume, setSystemVolume } from './platform/macos/system-volume.ts';
 import { QueueService, roonSourceRef, type NativeCheck, type Searchers } from './queue/queue-service.ts';
 import { TidalApi } from './resolve/tidal-api.ts';
 import { RoonConnection } from './roon/connection.ts';
@@ -49,7 +49,8 @@ if (config.dataDirMovedFrom) {
 }
 const ytdlp = new YtDlp(config.binDir);
 // BADGER_MPV_AO=null silences playback (for tests).
-const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : []);
+const gains = new LoudnessGains(store, log);
+const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : [], (item) => gains.of(item));
 const settings = () => store.getSettings();
 const tidal = new TidalDesktopAdapter(settings);
 const spotify = new SpotifyDesktopAdapter(settings);
@@ -112,7 +113,7 @@ const searchers: Searchers = {
       durationMs: t.durationMs,
     })),
 };
-const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers });
+const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers, gains });
 // Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app or Roon works.
 const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) || roon.active });
 const playback = new PlaybackController(store, players, queue, log, fillers);
@@ -135,24 +136,12 @@ const party = new Party(store, queue, playback, sources, guestListener, relay);
 const kiosk = new KioskDisplay(config.dataDir, log);
 void kiosk.refreshScreens();
 
-await mpv.setNormalize(store.getSettings().normalizeLoudness);
-party.on('changed', () => void mpv.setNormalize(store.getSettings().normalizeLoudness));
-
 // ---------- realtime ----------
 
 /** Each guest's socket: whose it is, and whether it's over the Internet (through the relay). */
 const guestSockets = new Map<WebSocket, { userId: number | null; overInternet: boolean }>();
 const hostSockets = new Set<WebSocket>();
 const displaySockets = new Set<WebSocket>();
-let volume: number | null = null;
-
-async function refreshVolume(): Promise<void> {
-  const v = roon.active ? roon.volume() : await getSystemVolume();
-  if (v !== volume) {
-    volume = v;
-    scheduleBroadcast();
-  }
-}
 
 let broadcastTimer: NodeJS.Timeout | null = null;
 function scheduleBroadcast(): void {
@@ -174,7 +163,7 @@ function broadcast(): void {
     send(ws, { type: 'state', state: party.forUser(base, user?.bannedAt ? null : user, overInternet) } satisfies ServerMessage);
   }
   if (hostSockets.size > 0) {
-    const state = party.hostState(base, volume, kiosk.status(), roonView());
+    const state = party.hostState(base, kiosk.status(), roonView());
     for (const ws of hostSockets) send(ws, { type: 'host-state', state } satisfies HostServerMessage);
   }
   if (displaySockets.size > 0) {
@@ -202,13 +191,8 @@ party.on('changed', scheduleBroadcast);
 party.on('changed', syncRoon);
 roonConnection.on('changed', () => {
   void sources.refresh();
-  void refreshVolume();
   scheduleBroadcast();
   playback.kick();
-});
-// The zone's volume, changed in Roon or here.
-roonConnection.on('zone', (zone) => {
-  if (roon.active && zone.id === store.getSettings().roonZoneId && roon.volume() !== volume) void refreshVolume();
 });
 // Copy files into Roon's library while they wait in the queue.
 queue.on('changed', () => {
@@ -251,14 +235,11 @@ registerRoutes(app, {
   kiosk,
   guestListener,
   relay,
-  refreshVolume,
-  setVolume: (v) => (roon.active ? roon.setVolume(v) : setSystemVolume(v)),
   settingsChanged: (patch) => {
     syncRoon();
     relay.apply(relayConfig(party.settings()));
     if (patch.roonEnabled !== undefined || patch.roonZoneId !== undefined || patch.roonFolder !== undefined) {
       void roonLibrary.check().then(() => sources.refresh());
-      void refreshVolume();
     }
   },
   roonImage: (key) => roon.image(key),
@@ -283,11 +264,10 @@ app.register(async (ws) => {
       return;
     }
     hostSockets.add(socket);
-    void refreshVolume();
     void kiosk.refreshScreens().then(scheduleBroadcast);
     send(socket, {
       type: 'host-state',
-      state: party.hostState(party.buildBase(), volume, kiosk.status(), roonView()),
+      state: party.hostState(party.buildBase(), kiosk.status(), roonView()),
     } satisfies HostServerMessage);
     socket.on('close', () => hostSockets.delete(socket));
   });
@@ -326,9 +306,6 @@ queue.init();
 playback.init();
 const timers = [
   setInterval(() => void queue.cleanupFiles().catch((err) => log.warn(err, 'cleanup failed')), 10 * 60_000),
-  setInterval(() => {
-    if (hostSockets.size > 0) void refreshVolume();
-  }, 10_000),
   // Keeps the "active users" count fresh as guests drift away.
   setInterval(scheduleBroadcast, 60_000),
 ];

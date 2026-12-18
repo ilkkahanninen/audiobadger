@@ -13,6 +13,8 @@ import {
   READ_STATE_JS,
   TIDAL_PAGE_HOST,
   trackRow,
+  VOLUME_BUTTON,
+  VOLUME_SLIDER,
   type TidalDomState,
 } from './tidal-selectors.ts';
 import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
@@ -100,6 +102,9 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
     if (!this.settings().tidalEnabled) throw new AdapterUnavailableError('TIDAL is disabled.');
     this.endSession();
     const page = await this.connect();
+    await this.fullVolume(page).catch(() =>
+      this.emit('notice', { itemId: item.id, message: 'AudioBadger couldn’t turn TIDAL’s volume up to full, so this song may sound quieter than others.' }),
+    );
 
     await page.evaluate(navigateJs(`/track/${trackId}`));
     const row = page.locator(trackRow(trackId)).first();
@@ -202,6 +207,30 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
         return;
       default:
         this.schedule(session);
+    }
+  }
+
+  /**
+   * Turns TIDAL's own volume up to full (and off mute), as the other players play: the Mac's or
+   * the sound system's volume sets the level, and TIDAL's loudness normalization (on by default)
+   * matches the other songs. Through the volume slider, as someone would: it shows on hover.
+   */
+  private async fullVolume(page: Page): Promise<void> {
+    const button = page.locator(VOLUME_BUTTON).first();
+    if ((await button.getAttribute('aria-checked', { timeout: 5000 })) === 'false') await button.click({ timeout: 5000 });
+    await button.hover({ timeout: 5000 });
+    try {
+      const slider = page.locator(VOLUME_SLIDER).first();
+      await slider.waitFor({ state: 'visible', timeout: 3000 });
+      if ((await slider.inputValue()) !== '100') {
+        await slider.focus();
+        await slider.press('End');
+      }
+      const volume = await slider.inputValue();
+      if (volume !== '100') throw new Error(`TIDAL's volume stayed at ${volume}`);
+    } finally {
+      // Away from the button, so the slider hides again.
+      await page.mouse.move(0, 0).catch(() => {});
     }
   }
 

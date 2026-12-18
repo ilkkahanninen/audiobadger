@@ -246,8 +246,6 @@ export interface HostStateView {
   sources: SourceHealth[];
   settings: Settings;
   playback: { state: 'idle' | 'starting' | 'playing' | 'paused'; alert: string | null };
-  /** The Mac's volume, or the Roon zone's while songs play through Roon. */
-  volume: number | null;
   display: DisplayStatus;
   roon: RoonView;
   /** How many songs are done (played, skipped, failed or removed); Settings can erase them. */
@@ -267,7 +265,6 @@ export const settingsSchema = z.object({
   skipRatio: z.number().min(0.05).max(1),
   adderCanSkip: z.boolean(),
   youtubeFallback: z.boolean(),
-  normalizeLoudness: z.boolean(),
   /** When the queue is empty, play random songs that already played; a new song takes over at once. */
   fillWithPastSongs: z.boolean(),
   spotifyEnabled: z.boolean(),
@@ -315,7 +312,6 @@ export const DEFAULT_SETTINGS: Settings = {
   skipRatio: 0.5,
   adderCanSkip: true,
   youtubeFallback: true,
-  normalizeLoudness: false,
   fillWithPastSongs: false,
   spotifyEnabled: true,
   tidalEnabled: true,
@@ -349,7 +345,6 @@ export const roonAddSchema = z.object({
 export const voteSchema = z.object({ vote: z.boolean() });
 export const renameSchema = z.object({ nickname: z.string().trim().min(1).max(24) });
 export const roleSchema = z.object({ role: z.enum(['guest', 'cohost']) });
-export const volumeSchema = z.object({ volume: z.number().int().min(0).max(100) });
 export const openDisplaySchema = z.object({
   screenId: z.number().int().min(0).optional(),
   joinUrl: z.string().url().optional(),
