@@ -22,6 +22,21 @@
 - YouTube downloads at a party ran up to −6.9 LUFS, about 7 dB louder than Spotify's and TIDAL's
   −14 LUFS.
 
+## Covers for uploads (2026-12-18)
+- Deezer's search needs no key: `GET https://api.deezer.com/search?q=…&limit=10` gives `data[]`
+  with `title` (with extras like "(Radio Edit)"), `artist.name`, `duration` (seconds) and
+  `album.cover_xl` (1000×1000 JPEG on cdn-images.dzcdn.net). Errors, like going over its quota
+  (50 requests in 5 s), come as `{"error": {...}}` with status 200. Answers in 0.1–0.3 s.
+- Its field search `artist:"Darude" track:"Sandstorm"` finds nothing, though "Darude Sandstorm"
+  finds the song first; `artist:"Daft Punk"` works. A plain query, checked by artist and title, is
+  the safer choice.
+- ffmpeg 9.1 from Homebrew has `showspectrumpic` but no `drawtext` (no FreeType), so no text.
+  `showspectrumpic` writes the audio to the image file too unless it's used in `-filter_complex`
+  with only its output mapped. Its `stop=16000` makes it 4× slower; resampling to mono 32 kHz
+  first gives the same 16 kHz top and is quicker (0.9 s for 3.6 minutes, 19.5 s for 67 minutes).
+  At the default `drange=120` nearly everything is in full color; 60 dB leaves quiet parts dark.
+  Palettes that look good as covers: plasma, cool, magma, fiery, intensity.
+
 ## TIDAL desktop (2.48.0, Electron 43.8.3)
 - `osascript -e 'quit app "TIDAL"'`, then `open -a TIDAL --args --remote-debugging-port=9223`.
   After that, `http://127.0.0.1:9223/json/list` shows the page `https://desktop.tidal.com/`.

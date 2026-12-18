@@ -20,7 +20,7 @@ const VERSION_WORDS = [
 const CREDIT = /^(feat|ft|featuring|with|prod)\b/;
 const REMASTER = /\bremaster(ed)?\b|^\d{4}$/;
 /** Results scoring this or worse aren't the same recording. */
-const MAX_SCORE = 20;
+export const MAX_SCORE = 20;
 
 /** Removes Roon's link markup: "[[123|Daft Punk]]" → "Daft Punk". */
 export function stripMarkup(text: string): string {

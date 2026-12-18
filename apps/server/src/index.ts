@@ -13,6 +13,7 @@ import { KioskDisplay } from './display/kiosk.ts';
 import { Store, type QueueItem } from './db/store.ts';
 import { GuestListener } from './http/guest-listener.ts';
 import { currentUser, isHostRequest, isLoopback, isRelayed, registerRoutes } from './http/routes.ts';
+import { CoverArt } from './media/cover-art.ts';
 import { LoudnessGains } from './media/loudness.ts';
 import { YtDlp } from './media/ytdlp.ts';
 import { Party } from './party.ts';
@@ -113,7 +114,8 @@ const searchers: Searchers = {
       durationMs: t.durationMs,
     })),
 };
-const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers, gains });
+const covers = new CoverArt(config.mediaDir, log);
+const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers, gains, covers });
 // Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app or Roon works.
 const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) || roon.active });
 const playback = new PlaybackController(store, players, queue, log, fillers);

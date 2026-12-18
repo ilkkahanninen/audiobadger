@@ -204,7 +204,7 @@ developing with `npm run dev` (Vite's dev server is never reachable through the 
 | Link | Played by | Private? |
 |---|---|---|
 | YouTube, SoundCloud, other sites | yt-dlp downloads the audio and mpv plays it | Yes: no cookies or accounts are used |
-| Direct file links, uploads | Downloaded/stored, then played with mpv | Yes |
+| Direct file links, uploads | Downloaded/stored, then played with mpv | Yes: only a file without a cover has its artist and title searched on Deezer (see below) |
 | TIDAL | The host's **TIDAL desktop app**, remote-controlled | No: TIDAL has no private mode |
 | Spotify | The host's **Spotify desktop app**, remote-controlled | Only in a Spotify Private session |
 | Any, while Roon is on | **Roon**, in the chosen zone (see below) | No: plays appear in Roon's history and the linked TIDAL or Qobuz account's |
@@ -214,6 +214,18 @@ developing with `npm run dev` (Vite's dev server is never reachable through the 
 SoundCloud lets only its subscribers play some songs in full, many major-label releases among
 them. Without an account, only a 30-second preview of these can be played, so they can't be added:
 search leaves them out, and a link to one is refused.
+
+### Covers of uploads and file links
+
+A song uploaded or added by a file link shows the cover in its file. Most party uploads have none,
+so AudioBadger looks for one while the song is "Getting it ready…":
+
+1. If the file names an artist (in its tags, or "Artist - Title" in its file name), the artist and
+   title are searched on [Deezer](https://www.deezer.com), which needs no account or key. When the
+   same song by the same artist is found, its release's cover is used.
+2. Otherwise AudioBadger draws a cover from the song itself with ffmpeg: its spectrum over the whole
+   song, mirrored so the bass meets in the middle, in colors picked for the song. It takes about a
+   second for a 3-minute song and 20 seconds for an hour-long set.
 
 ### Volume and loudness
 

@@ -597,7 +597,9 @@ describe('songs in the history', () => {
     const p1 = played('alice', 'p1', 1000, { sourceKind: 'upload', sourceRef: 'upload:p1.mp3', url: null, filePath: tempFile('p1.mp3') });
     const { item, duplicate } = await queue.addAgain(user('bob'), p1.id);
     expect(duplicate).toBe(false);
-    expect(item).toMatchObject({ userId: user('bob').id, sourceRef: p1.sourceRef, title: 'p1', status: 'queued' });
+    // It waits while its cover and loudness are made, as a first upload does.
+    expect(item).toMatchObject({ userId: user('bob').id, sourceRef: p1.sourceRef, title: 'p1', status: 'pending' });
+    await vi.waitFor(() => expect(store.getItem(item.id)?.status).toBe('queued'));
     expect(item.filePath).not.toBe(p1.filePath);
     expect(existsSync(item.filePath!)).toBe(true);
     expect(store.getItem(p1.id)?.status).toBe('played');

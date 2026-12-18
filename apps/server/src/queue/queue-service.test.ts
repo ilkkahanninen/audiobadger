@@ -1,10 +1,11 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { AppConfig } from '../config.ts';
 import { openDb } from '../db/db.ts';
-import { Store } from '../db/store.ts';
+import { Store, type User } from '../db/store.ts';
+import { CoverArt, type CoverTarget } from '../media/cover-art.ts';
 import { LoudnessGains, type Loudness } from '../media/loudness.ts';
 import { YtDlpError, type YtDlp, type YtInfo, type YtSearchResult } from '../media/ytdlp.ts';
 import type { Collection } from '../resolve/collections.ts';
@@ -22,6 +23,8 @@ vi.mock('../resolve/providers.ts', async (importOriginal) => ({
   tidalMetadata,
 }));
 
+// Downloads never finish unless a test says otherwise, so added songs stay waiting.
+const fileDownload = vi.hoisted(() => vi.fn((_url: string, _path: string, _maxBytes: number) => new Promise<void>(() => {})));
 vi.mock('../media/download.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../media/download.ts')>();
   const { isIP } = await import('node:net');
@@ -31,8 +34,7 @@ vi.mock('../media/download.ts', async (importOriginal) => {
     assertPublicHost: async (url: URL) => {
       if (isIP(url.hostname.replace(/^\[|\]$/g, ''))) await actual.assertPublicHost(url);
     },
-    // Downloads never finish, so added songs stay waiting.
-    downloadAudioFile: () => new Promise(() => {}),
+    downloadAudioFile: fileDownload,
   };
 });
 
@@ -57,7 +59,12 @@ function song(id: string): YtInfo {
   return { sourceRef: `Youtube:${id}`, webpageUrl: url, title: `Song ${id}`, artist: 'A', durationMs: 200_000, artworkUrl: null, isLive: false, previewOnly: false };
 }
 
-function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}, gains?: (store: Store) => LoudnessGains) {
+function setup(
+  nativeCheck: NativeCheck | null = null,
+  searchers: Searchers = {},
+  gains?: (store: Store) => LoudnessGains,
+  covers?: (dir: string) => CoverArt,
+) {
   const store = new Store(openDb(':memory:'));
   const resolve = vi.fn(async (url: string): Promise<YtInfo | { playlist: Collection }> =>
     url.includes('list=') ? { playlist } : song(new URL(url).searchParams.get('v')!),
@@ -73,6 +80,7 @@ function setup(nativeCheck: NativeCheck | null = null, searchers: Searchers = {}
     nativeRetryMs: [1, 1, 1],
     searchers,
     gains: gains?.(store) ?? null,
+    covers: covers?.(dir) ?? null,
   });
   const user = store.createUser('ann', 'hash-ann');
   return { store, queue, resolve, download, search, user, dir };
@@ -546,21 +554,102 @@ describe('loudness', () => {
     await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', gainDb: -7 }));
   });
 
-  it('doesn’t hold up an upload, and a song added again from it keeps its gain', async () => {
+  it('is measured before an upload is queued, and a song added again from it keeps its gain', async () => {
     const { measure, finish } = measured();
     const { store, queue, user, dir } = setup(null, {}, (store) => new LoudnessGains(store, silent, measure));
     const path = join(dir, 'upload.wav');
     writeFileSync(path, silentWav(2));
     const item = await queue.addUpload(user, path, 'Someone - Song.wav');
-    expect(item).toMatchObject({ status: 'queued', gainDb: null });
+    expect(item).toMatchObject({ status: 'pending', gainDb: null });
+    await vi.waitFor(() => expect(measure).toHaveBeenCalledWith(path));
     finish();
-    await vi.waitFor(() => expect(store.getItem(item.id)!.gainDb).toBe(-7));
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', gainDb: -7 }));
 
     store.updateItem(item.id, { status: 'played' });
     const bob = store.createUser('bob', 'hash-bob');
     const { item: again } = await queue.addAgain(bob, item.id);
     expect(again.gainDb).toBe(-7);
+    await vi.waitFor(() => expect(store.getItem(again.id)!.status).toBe('queued'));
     expect(measure).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('covers for files without one', () => {
+  const FOUND = 'https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg';
+
+  /** CoverArt with a stand-in Deezer that finds songs by "Known" artists, and a stand-in drawing. */
+  function covers() {
+    const lookup = vi.fn(async (song: CoverTarget) => (song.artist === 'Known' ? FOUND : null));
+    const draw = vi.fn(async (_audio: string, out: string, _seed: string) => writeFileSync(out, 'jpeg'));
+    return { lookup, draw, factory: (dir: string) => new CoverArt(dir, silent, lookup, draw) };
+  }
+
+  let uploads = 0;
+  async function upload(queue: QueueService, user: User, dir: string, name: string) {
+    const path = join(dir, `upload-${++uploads}.wav`);
+    writeFileSync(path, silentWav(2));
+    return { path, item: await queue.addUpload(user, path, name) };
+  }
+
+  it('gives an upload the release’s cover from Deezer, by the artist and title in its name', async () => {
+    const { lookup, draw, factory } = covers();
+    const { store, queue, user, dir } = setup(null, {}, undefined, factory);
+    const { item } = await upload(queue, user, dir, 'Known - Hit.wav');
+    expect(item).toMatchObject({ status: 'pending', artworkUrl: null });
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', artworkUrl: FOUND }));
+    expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ title: 'Hit', artist: 'Known' }));
+    expect(draw).not.toHaveBeenCalled();
+  });
+
+  it('draws one from the file when Deezer doesn’t know the song, and a copy added again gets its own', async () => {
+    const { draw, factory } = covers();
+    const { store, queue, user, dir } = setup(null, {}, undefined, factory);
+    const { path, item } = await upload(queue, user, dir, 'Party Band - Our Song.wav');
+    const stem = basename(path, '.wav');
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', artworkUrl: `/art/${stem}-spectrum.jpg` }));
+    expect(draw).toHaveBeenCalledWith(path, join(dir, `${stem}-spectrum.jpg`), item.sourceRef);
+
+    // The first copy's picture is deleted with its file, so the copy can't share it.
+    store.updateItem(item.id, { status: 'played' });
+    const { item: again } = await queue.addAgain(store.createUser('bob', 'hash-bob'), item.id);
+    expect(again.artworkUrl).toBeNull();
+    await vi.waitFor(() => expect(store.getItem(again.id)!.status).toBe('queued'));
+    const copy = basename(store.getItem(again.id)!.filePath!, '.wav');
+    expect(store.getItem(again.id)!.artworkUrl).toBe(`/art/${copy}-spectrum.jpg`);
+    expect(draw).toHaveBeenLastCalledWith(expect.any(String), join(dir, `${copy}-spectrum.jpg`), item.sourceRef);
+  });
+
+  it('lets a copy added again keep a cover found online, without looking again', async () => {
+    const { lookup, factory } = covers();
+    const { store, queue, user, dir } = setup(null, {}, undefined, factory);
+    const { item } = await upload(queue, user, dir, 'Known - Hit.wav');
+    await vi.waitFor(() => expect(store.getItem(item.id)!.status).toBe('queued'));
+    store.updateItem(item.id, { status: 'played' });
+    const { item: again } = await queue.addAgain(store.createUser('bob', 'hash-bob'), item.id);
+    expect(again.artworkUrl).toBe(FOUND);
+    await vi.waitFor(() => expect(store.getItem(again.id)!.status).toBe('queued'));
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a file link one too', async () => {
+    const { lookup, factory } = covers();
+    const { store, queue, user } = setup(null, {}, undefined, factory);
+    fileDownload.mockImplementationOnce(async (_url, path) => writeFileSync(path, silentWav(2)));
+    const { item } = await queue.addLink(user, 'https://example.com/Known%20-%20Hit.wav');
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', artworkUrl: FOUND }));
+    expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ title: 'Hit', artist: 'Known' }));
+  });
+
+  it('plays an upload without one when neither works', async () => {
+    const lookup = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const draw = vi.fn(async () => {
+      throw new Error('ffmpeg exited with 1');
+    });
+    const { store, queue, user, dir } = setup(null, {}, undefined, (d) => new CoverArt(d, silent, lookup, draw));
+    const { item } = await upload(queue, user, dir, 'Known - Hit.wav');
+    await vi.waitFor(() => expect(store.getItem(item.id)).toMatchObject({ status: 'queued', artworkUrl: null }));
   });
 });
 

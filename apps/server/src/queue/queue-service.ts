@@ -7,6 +7,7 @@ import { parseLink, supportedSite, type CollectionView, type SearchResultView, t
 import type { AppConfig } from '../config.ts';
 import { FINISHED, type NewQueueItem, type QueueItem, type Store, type User } from '../db/store.ts';
 import { assertPublicHost, downloadAudioFile, DownloadError, resolveRedirects } from '../media/download.ts';
+import type { CoverArt } from '../media/cover-art.ts';
 import type { LoudnessGains } from '../media/loudness.ts';
 import { decodeLinkPart, NotAudioError, readFileMetadata, titleFromFilename } from '../media/metadata.ts';
 import { Semaphore } from '../media/proc.ts';
@@ -75,6 +76,8 @@ export interface QueueServiceOptions {
   searchers?: Searchers;
   /** Measures files' loudness as they're ready, so they play as loud as the rest. */
   gains?: LoudnessGains | null;
+  /** Covers for uploads and file links whose files have none. */
+  covers?: CoverArt | null;
 }
 
 const SEARCH_NAMES: Record<SearchSource, string> = { roon: 'Roon', tidal: 'TIDAL', youtube: 'YouTube', soundcloud: 'SoundCloud' };
@@ -142,6 +145,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   private readonly nativeRetryMs: readonly number[];
   private readonly searchers: Searchers;
   private readonly gains: LoudnessGains | null;
+  private readonly covers: CoverArt | null;
 
   constructor(
     private readonly store: Store,
@@ -156,6 +160,7 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
     this.nativeRetryMs = options.nativeRetryMs ?? NATIVE_RETRY_MS;
     this.searchers = options.searchers ?? {};
     this.gains = options.gains ?? null;
+    this.covers = options.covers ?? null;
   }
 
   /** Resumes downloads interrupted by a restart. */
@@ -330,14 +335,15 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         filePath: path,
         title: item.title,
         artist: item.artist,
-        artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : null,
+        // A cover found online goes with the song; a picture drawn from the file belongs to the
+        // first copy and is deleted with it, so this copy gets its own when it's ready to play.
+        artworkUrl: meta?.coverPath ? `/art/${basename(meta.coverPath)}` : item.artworkUrl?.startsWith('/art/') ? null : item.artworkUrl,
         durationMs: item.durationMs,
         // A copy of the same file, so it's as loud.
         gainDb: item.gainDb,
-        status: 'queued',
+        status: 'pending',
         addedAt: Date.now(),
       });
-      if (!result.duplicate) this.measureLater(result.item);
       return result;
     } finally {
       // The copy isn't needed when the song was added meanwhile, or the guest's limit was reached.
@@ -365,10 +371,10 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
         artist: meta.artist ?? fromName.artist,
         artworkUrl: meta.coverPath ? `/art/${basename(meta.coverPath)}` : null,
         durationMs: meta.durationMs,
-        status: 'queued',
+        // Queued once it has a cover and its loudness is known (see process).
+        status: 'pending',
         addedAt: Date.now(),
       });
-      this.measureLater(item);
       return item;
     } catch (err) {
       await rm(path, { force: true });
@@ -628,9 +634,10 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
   private startJob(item: QueueItem): void {
     if (this.inFlight.has(item.id)) return;
     this.inFlight.add(item.id);
-    // Rechecks happen before taking a download slot, so they don't hold up downloads.
+    // Rechecks happen before taking a download slot, so they don't hold up downloads. Uploads have
+    // nothing to download, so they don't wait for one.
     void this.recheckNative(item.id)
-      .then((done) => (done ? undefined : this.downloads.use(() => this.process(item.id))))
+      .then((done) => (done ? undefined : item.sourceKind === 'upload' ? this.process(item.id) : this.downloads.use(() => this.process(item.id))))
       .catch((err: Error) => {
         const message =
           err instanceof UserError || err instanceof YtDlpError || err instanceof DownloadError || err instanceof NotAudioError
@@ -666,6 +673,9 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       patch.durationMs = item.durationMs ?? best.durationMs;
     } else if (item.sourceKind === 'ytdlp') {
       filePath = await this.ytdlp.download(item.url!, outBase, item.sites);
+    } else if (item.sourceKind === 'upload') {
+      if (!item.filePath) throw new Error('The upload has no file');
+      filePath = item.filePath;
     } else if (item.sourceKind === 'direct') {
       const ext = extname(new URL(item.url!).pathname).toLowerCase() || '.audio';
       filePath = `${outBase}${ext}`;
@@ -686,20 +696,29 @@ export class QueueService extends EventEmitter<{ changed: [] }> {
       throw new Error(`Nothing to prepare for ${item.sourceKind}`);
     }
 
-    if (this.gains) patch.gainDb = await this.gains.ofFile(filePath);
+    // Files from people come without artwork more often than not.
+    const wantsCover = (item.sourceKind === 'upload' || item.sourceKind === 'direct') && !(patch.artworkUrl ?? item.artworkUrl);
+    const song = { title: patch.title ?? item.title, artist: patch.artist ?? item.artist, durationMs: patch.durationMs ?? item.durationMs };
+    const [cover, gainDb] = await Promise.all([
+      wantsCover && this.covers ? this.covers.forFile(filePath, { ...song, sourceRef: item.sourceRef }) : null,
+      item.gainDb ?? this.gains?.ofFile(filePath) ?? null,
+    ]);
+    if (cover) patch.artworkUrl = cover;
+    if (gainDb !== null) patch.gainDb = gainDb;
 
-    // The item may have been removed while downloading.
+    // The item may have been removed while it was prepared.
     const fresh = this.store.getItem(itemId);
     if (fresh?.status !== 'pending') {
-      await rm(filePath, { force: true });
+      if (item.sourceKind === 'upload') {
+        // Its file stays in the history, so it can be added again; its cover and loudness go with it.
+        if (fresh) this.store.updateItem(itemId, patch);
+      } else {
+        await rm(filePath, { force: true });
+        if (patch.artworkUrl?.startsWith('/art/')) await rm(join(this.config.mediaDir, basename(patch.artworkUrl)), { force: true });
+      }
       return;
     }
     this.store.updateItem(itemId, { ...patch, filePath, playKind: 'file', status: 'queued' });
-  }
-
-  /** Measures an uploaded file's loudness without holding up the upload: it can play before it's done (see LoudnessGains). */
-  private measureLater(item: QueueItem): void {
-    void this.gains?.of(item);
   }
 
   /**
