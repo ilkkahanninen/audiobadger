@@ -66,7 +66,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const keys = { tidalClientId: 'id', tidalClientSecret: 'secret', tidalCountry: '' };
 
 /** A TIDAL that answers by path; `token` counts sign-ins. */
-function fakeTidal(overrides: { search?: () => Response; token?: () => Response } = {}) {
+function fakeTidal(overrides: { search?: () => Response; token?: () => Response; tracks?: () => Response } = {}) {
   const calls: URL[] = [];
   let tokens = 0;
   const fetchFn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -78,7 +78,7 @@ function fakeTidal(overrides: { search?: () => Response; token?: () => Response 
       return overrides.token?.() ?? json({ access_token: `token-${tokens}`, expires_in: 86400 });
     }
     if (url.pathname === '/v2/searchResults') return overrides.search?.() ?? json(SEARCH);
-    if (url.pathname === '/v2/tracks') return json(TRACKS);
+    if (url.pathname === '/v2/tracks') return overrides.tracks?.() ?? json(TRACKS);
     if (url.pathname === '/v2/albums') return json(ALBUMS);
     return json({ errors: [{ detail: 'Not found' }] }, 404);
   }) as unknown as typeof fetch;
@@ -132,6 +132,16 @@ describe('TidalApi', () => {
 
     await api.search('get lucky');
     expect(tidal.tokens()).toBe(1);
+  });
+
+  it('looks up a track’s length, for checking the one the TIDAL app shows', async () => {
+    const tidal = fakeTidal({ tracks: () => json({ data: [{ id: '42', type: 'tracks', attributes: { title: 'Make A Move', duration: 'PT2M12S' } }] }) });
+    const api = new TidalApi(() => keys, tidal.fetchFn, 'FI');
+    expect(await api.durationOf('42')).toBe(132_000);
+    expect(await api.durationOf('43')).toBeNull();
+    const call = tidal.calls.at(-1)!;
+    expect(call.searchParams.getAll('filter[id]')).toEqual(['43']);
+    expect(call.searchParams.get('countryCode')).toBe('FI');
   });
 
   it('uses the country from Settings, and finds nothing without more calls', async () => {

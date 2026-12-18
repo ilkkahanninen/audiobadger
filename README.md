@@ -298,6 +298,16 @@ AudioBadger drives TIDAL through its UI, so a TIDAL app update can break it. Eve
 depends on TIDAL's markup is in `apps/server/src/playback/adapters/tidal-selectors.ts`. When
 TIDAL can't play a track, it's played from YouTube instead (this can be turned off in Settings).
 
+So that a broken TIDAL shows before the party rather than during it, AudioBadger checks TIDAL
+when it connects, when its version changes, and when you press **Check again** under **Music
+sources**. It opens the album page of the song in TIDAL's player, as starting a song does, and
+checks that it finds the song there and can read which song plays, its length, how far it has
+played and the play button. Nothing plays. With [TIDAL search](#tidal-search) set up, it also
+checks the length against TIDAL's catalog, which catches a length read wrong, as when songs
+ended early. If something fails, TIDAL shows **Needs attention** with what AudioBadger can't do,
+and TIDAL links added meanwhile play from YouTube. Without a song in TIDAL's player there's less
+to check: play any song in TIDAL, then press **Check again**.
+
 ### TIDAL search
 
 Guests can search TIDAL's catalog with the keys of a TIDAL developer app. It's free, and nobody

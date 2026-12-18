@@ -96,6 +96,13 @@ export class TidalApi {
     });
   }
 
+  /** A track's length in TIDAL's catalog, or null if TIDAL doesn't say. */
+  async durationOf(trackId: string): Promise<number | null> {
+    const doc = asDocument(await this.get('/tracks', { countryCode: this.country, 'filter[id]': [trackId] }));
+    const track = list(doc.data as Resource[]).find((r) => r?.type === 'tracks' && r.id === trackId);
+    return isoDurationMs(track?.attributes?.duration);
+  }
+
   private async get(path: string, params: Record<string, string | string[]>): Promise<unknown> {
     const url = new URL(API_URL + path);
     for (const [key, value] of Object.entries(params)) {

@@ -48,6 +48,25 @@ export const READ_STATE_JS = `(() => {
   };
 })()`;
 
+export interface TidalControls {
+  /** The player's `data-test-playback-state` (PLAYING while it plays), or null without one. */
+  playbackState: string | null;
+  /** Its play or pause button is there. */
+  playButton: boolean;
+  /** Its volume button is there. */
+  volumeButton: boolean;
+}
+
+/** Expression evaluated in the TIDAL page; returns TidalControls: the rest that AudioBadger uses, for checking TIDAL. */
+export const READ_CONTROLS_JS = `(() => {
+  const footer = document.querySelector('[data-test="footer-player"]');
+  return {
+    playbackState: footer ? footer.getAttribute('data-test-playback-state') : null,
+    playButton: !!document.querySelector(${JSON.stringify(PLAY_BUTTON)}) || !!document.querySelector(${JSON.stringify(PAUSE_BUTTON)}),
+    volumeButton: !!document.querySelector(${JSON.stringify(VOLUME_BUTTON)}),
+  };
+})()`;
+
 /** Expression: is the logged-in player UI present? */
 export const HAS_PLAYER_JS = `!!document.querySelector('[data-test="footer-player"]')`;
 

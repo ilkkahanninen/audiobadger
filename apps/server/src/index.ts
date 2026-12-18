@@ -55,7 +55,8 @@ const ytdlp = new YtDlp(config.binDir);
 const gains = new LoudnessGains(store, log);
 const mpv = new MpvAdapter(config.dataDir, process.env.BADGER_MPV_AO ? [`--ao=${process.env.BADGER_MPV_AO}`] : [], (item) => gains.of(item));
 const settings = () => store.getSettings();
-const tidal = new TidalDesktopAdapter(settings);
+// TIDAL's player is checked against the song lengths in TIDAL's catalog, when TIDAL search is set up.
+const tidal = new TidalDesktopAdapter(settings, (trackId) => (tidalApi.configured ? tidalApi.durationOf(trackId) : Promise.resolve(null)));
 const spotify = new SpotifyDesktopAdapter(settings);
 const roonConnection = new RoonConnection(join(config.dataDir, 'roon.json'), '1.0', log);
 const roonLibrary = new RoonLibrary(settings, config.mediaDir, log);

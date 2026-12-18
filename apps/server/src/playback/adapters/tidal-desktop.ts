@@ -10,13 +10,16 @@ import {
   navigateJs,
   PAUSE_BUTTON,
   PLAY_BUTTON,
+  READ_CONTROLS_JS,
   READ_STATE_JS,
   TIDAL_PAGE_HOST,
   trackRow,
   VOLUME_BUTTON,
   VOLUME_SLIDER,
+  type TidalControls,
   type TidalDomState,
 } from './tidal-selectors.ts';
+import { describeCheck, judgeTidal, type TidalCheck } from './tidal-check.ts';
 import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter, type ProgressEvent } from './types.ts';
 
 const APP_PATH = '/Applications/TIDAL.app';
@@ -33,6 +36,9 @@ interface Session {
 /**
  * Plays TIDAL tracks in the host's TIDAL desktop app, driven over the Chrome DevTools
  * Protocol. The app must be started with --remote-debugging-port (see relaunch()).
+ *
+ * Its health includes a check that AudioBadger can still start TIDAL's songs and follow them
+ * (tidal-check.ts), made when TIDAL connects or its version changes, and on recheck().
  */
 export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
   readonly kind = 'tidal' as const;
@@ -40,8 +46,17 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
   private page: Page | null = null;
   private connecting: Promise<Page> | null = null;
   private session: Session | null = null;
+  /** The last complete check, and the TIDAL version it was made with. */
+  private checked: { version: string | undefined; result: TidalCheck } | null = null;
+  private checking: Promise<TidalCheck> | null = null;
+  /** Opening a page in TIDAL (starting a song, the check) happens one at a time. */
+  private pageLock: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly settings: () => { tidalEnabled: boolean; tidalDebugPort: number; roonEnabled?: boolean }) {
+  /** `lengthOf` gives a track's length in TIDAL's catalog (TIDAL search), to check the one TIDAL shows against. */
+  constructor(
+    private readonly settings: () => { tidalEnabled: boolean; tidalDebugPort: number; roonEnabled?: boolean; youtubeFallback?: boolean },
+    private readonly lengthOf: (trackId: string) => Promise<number | null> = async () => null,
+  ) {
     super();
   }
 
@@ -69,16 +84,23 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
     try {
       const page = await this.connect();
       const loggedIn = (await page.evaluate(HAS_PLAYER_JS)) as boolean;
-      return loggedIn
-        ? { ...base, ok: true, detail: 'Connected', version: await this.appVersion() }
-        : { ...base, ok: false, detail: 'TIDAL is open but not logged in' };
+      if (!loggedIn) return { ...base, ok: false, detail: 'TIDAL is open but not logged in' };
+      const version = await this.appVersion();
+      const check = await this.check(page, version);
+      return { ...base, version, ...describeCheck(check, this.settings().youtubeFallback !== false) };
     } catch (err) {
       return { ...base, ok: false, detail: `Cannot control TIDAL: ${(err as Error).message}` };
     }
   }
 
+  /** Checks TIDAL again at the next health check ("Check again"). */
+  recheck(): void {
+    this.checked = null;
+  }
+
   /** Quits TIDAL and starts it again with the remote debugging port open. */
   async relaunch(): Promise<void> {
+    this.recheck();
     await this.disconnect();
     if (await isRunning()) {
       await run('osascript', ['-e', 'quit app "TIDAL"'], { timeoutMs: 10_000 }).catch(() => {});
@@ -107,13 +129,15 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
       this.emit('notice', { itemId: item.id, message: 'AudioBadger couldn’t turn TIDAL’s volume up to full, so this song may sound quieter than others.' }),
     );
 
-    await page.evaluate(navigateJs(`/track/${trackId}`));
-    const row = page.locator(trackRow(trackId)).first();
-    await row.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
-      throw new Error('Track not found in TIDAL (unavailable in this region or subscription?)');
+    await this.onPage(async () => {
+      await page.evaluate(navigateJs(`/track/${trackId}`));
+      const row = page.locator(trackRow(trackId)).first();
+      await row.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
+        throw new Error('Track not found in TIDAL (unavailable in this region or subscription?)');
+      });
+      await row.scrollIntoViewIfNeeded();
+      await row.dblclick({ position: { x: 200, y: 10 } });
     });
-    await row.scrollIntoViewIfNeeded();
-    await row.dblclick({ position: { x: 200, y: 10 } });
 
     const session: Session = {
       itemId: item.id,
@@ -255,6 +279,55 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
     }
   }
 
+  /** The check, made once per connection and TIDAL version while it finds a song to check with. */
+  private async check(page: Page, version: string | undefined): Promise<TidalCheck> {
+    if (this.checked && this.checked.version === version) return this.checked.result;
+    this.checking ??= this.checkNow(page)
+      .then((result) => {
+        if (result.complete) this.checked = { version, result };
+        return result;
+      })
+      .finally(() => (this.checking = null));
+    return this.checking;
+  }
+
+  /**
+   * Reads TIDAL's player, and opens the album page of its song, as starting a song does, to find
+   * the song's row and read the player there. Nothing plays. While AudioBadger plays a TIDAL song,
+   * that page is open already, and the song started, so the player is only read.
+   */
+  private async checkNow(page: Page): Promise<TidalCheck> {
+    const player = (await page.evaluate(READ_STATE_JS)) as TidalDomState;
+    const controls = (await page.evaluate(READ_CONTROLS_JS)) as TidalControls;
+    const trackId = player.trackId;
+    if (!trackId) return judgeTidal({ player, controls, album: null, catalogMs: null });
+    const catalogMs = await this.lengthOf(trackId).catch(() => null);
+    const album = await this.onPage(async () => {
+      if (this.session) return null;
+      await page.evaluate(navigateJs(`/track/${trackId}`));
+      const rowFound = await page
+        .locator(trackRow(trackId))
+        .first()
+        .waitFor({ state: 'visible', timeout: 15_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      const there = (await page.evaluate(READ_STATE_JS)) as TidalDomState;
+      // Back to the page the host had open.
+      await page.evaluate('history.back()');
+      return { rowFound, player: there };
+    });
+    return judgeTidal({ player, controls, album, catalogMs });
+  }
+
+  /** Runs `fn`, which opens a page in TIDAL, after any other that does. */
+  private onPage<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.pageLock.then(fn, fn);
+    this.pageLock = result.catch(() => {});
+    return result;
+  }
+
   private endSession(): void {
     if (this.session?.timer) clearTimeout(this.session.timer);
     this.session = null;
@@ -281,6 +354,8 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
       }
       browser.on('disconnected', () => {
         if (this.browser === browser) {
+          // TIDAL quit, and may come back updated.
+          this.checked = null;
           this.browser = null;
           this.page = null;
           const s = this.session;

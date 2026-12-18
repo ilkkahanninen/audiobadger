@@ -382,7 +382,10 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       await party.sources.refresh();
       return { message };
     });
-    host.post('/api/host/sources/refresh', async () => party.sources.refresh());
+    host.post('/api/host/sources/refresh', async () => {
+      deps.tidal.recheck();
+      return party.sources.refresh();
+    });
     host.post('/api/host/display/open', async (req) => {
       const { screenId, joinUrl } = openDisplaySchema.parse(req.body);
       const join = joinUrl && party.guestUrls().includes(joinUrl) ? joinUrl : party.guestUrls()[0]!;
