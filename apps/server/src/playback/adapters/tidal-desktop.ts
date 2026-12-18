@@ -4,7 +4,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import type { SourceHealth } from '@badger/shared';
 import type { QueueItem } from '../../db/store.ts';
 import { run } from '../../media/proc.ts';
-import { EndDetector, parseClock, type Verdict } from '../end-detector.ts';
+import { EndDetector, parseClock, type EndDetectorOptions, type Verdict } from '../end-detector.ts';
 import {
   HAS_PLAYER_JS,
   navigateJs,
@@ -17,10 +17,11 @@ import {
   VOLUME_SLIDER,
   type TidalDomState,
 } from './tidal-selectors.ts';
-import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
+import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter, type ProgressEvent } from './types.ts';
 
 const APP_PATH = '/Applications/TIDAL.app';
 const LABEL = 'TIDAL (desktop app)';
+const END_OPTIONS: EndDetectorOptions = { nearEndMs: 1000, endedSlackMs: 1500, startTimeoutMs: 15_000 };
 
 interface Session {
   itemId: number;
@@ -117,7 +118,7 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
     const session: Session = {
       itemId: item.id,
       trackId,
-      detector: new EndDetector(trackId, Date.now(), { nearEndMs: 1000, endedSlackMs: 1500, startTimeoutMs: 15_000 }),
+      detector: new EndDetector(trackId, Date.now(), END_OPTIONS),
       timer: null,
     };
     this.session = session;
@@ -135,6 +136,26 @@ export class TidalDesktopAdapter extends EventEmitter<AdapterEvents> implements 
       await sleep(250);
     }
     this.schedule(session);
+  }
+
+  async adopt(item: QueueItem): Promise<ProgressEvent | null> {
+    const trackId = item.playRef;
+    if (!trackId || !this.settings().tidalEnabled || !(await this.debugPortOpen())) return null;
+    const page = await this.connect();
+    const s = (await page.evaluate(READ_STATE_JS)) as TidalDomState;
+    if (s.trackId !== trackId) return null;
+    const positionMs = parseClock(s.current) ?? 0;
+    const durationMs = parseClock(s.duration);
+    const session: Session = { itemId: item.id, trackId, detector: new EndDetector(trackId, Date.now(), END_OPTIONS).alreadyStarted(), timer: null };
+    // At its end, it's over: TIDAL is paused there (stop()) rather than going on to the album's next song.
+    const verdict = session.detector.update({ trackId: s.trackId, playing: s.playing, positionMs, durationMs }, Date.now());
+    if (verdict !== 'playing' && verdict !== 'paused') return null;
+    this.endSession();
+    this.session = session;
+    this.lastPositionMs = positionMs;
+    this.lastDurationMs = durationMs;
+    this.schedule(session);
+    return { itemId: item.id, positionMs, durationMs, playing: verdict === 'playing' };
   }
 
   async pause(): Promise<void> {

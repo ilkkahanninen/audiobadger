@@ -15,7 +15,8 @@
   const kiosk = params.get('kiosk') === '1';
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const live = new Live<DisplayStateView>(kiosk ? '/ws/display?kiosk=1' : '/ws/display', 'display-state');
+  // After an update, AudioBadger serves new pages: this one reloads itself, as the kiosk has no keys for it.
+  const live = new Live<DisplayStateView>(kiosk ? '/ws/display?kiosk=1' : '/ws/display', 'display-state', { reloadOnUpdate: true });
   $effect(() => live.start());
   $effect(() => lockDown());
   // Everything on this page is sized in rem, so scale rem with the screen (TVs, 4K, portrait).

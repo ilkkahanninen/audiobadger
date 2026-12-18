@@ -53,6 +53,12 @@ export class EndDetector {
     return this.started;
   }
 
+  /** For a track that was already playing when watching began: after a restart, say. */
+  alreadyStarted(): this {
+    this.started = true;
+    return this;
+  }
+
   update(s: PolledState, now: number): Verdict {
     if (this.finished) return 'ended';
 

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -76,5 +77,90 @@ describe.skipIf(!hasMpv)('MpvAdapter, with mpv', () => {
     measured(-2);
     await expect(playing).rejects.toThrow('Playback was stopped');
     expect(await property('idle-active')).toBe(true);
+  });
+});
+
+describe.skipIf(!hasMpv)('MpvAdapter across a restart, with mpv', () => {
+  const adapters: MpvAdapter[] = [];
+  afterEach(async () => {
+    for (const a of adapters.splice(0)) await a.dispose();
+  });
+  const make = (dir: string) => {
+    const a = new MpvAdapter(dir, ['--ao=null']);
+    adapters.push(a);
+    return a;
+  };
+  const get = (a: MpvAdapter, name: string) => (a as unknown as { command(args: unknown[]): Promise<unknown> }).command(['get_property', name]);
+  const song = (seconds: number) => {
+    const dir = mkdtempSync(join(tmpdir(), 'badger-mpv-'));
+    const file = join(dir, 'song.wav');
+    writeFileSync(file, wav(seconds));
+    return { dir, file };
+  };
+  /** Whether an mpv listens on the directory's socket. */
+  const listening = (dir: string) =>
+    new Promise<boolean>((resolve) => {
+      const s = connect(join(dir, 'mpv.sock'));
+      s.once('connect', () => {
+        s.destroy();
+        resolve(true);
+      });
+      s.once('error', () => resolve(false));
+    });
+
+  it('runs mpv in a process group of its own, so Ctrl-C in AudioBadger’s terminal doesn’t stop it', async () => {
+    const { dir, file } = song(2);
+    const first = make(dir);
+    await first.play(item(1, file));
+    const pgid = (pid: number) => execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)]).toString().trim();
+    expect(pgid(Number(await get(first, 'pid')))).not.toBe(pgid(process.pid));
+  });
+
+  it('leaves the song playing when AudioBadger stops, and carries on with it after', async () => {
+    const { dir, file } = song(3);
+    const first = make(dir);
+    await first.play(item(1, file));
+    await new Promise((r) => setTimeout(r, 300));
+    await first.dispose();
+
+    const second = make(dir);
+    const progress = await second.adopt(item(1, file));
+    expect(progress).toMatchObject({ itemId: 1, playing: true, durationMs: 3000 });
+    expect(progress!.positionMs).toBeGreaterThan(0);
+    const ended = new Promise<number>((resolve) => second.once('ended', ({ itemId }) => resolve(itemId)));
+    expect(await ended).toBe(1);
+    // It waits for the next song now, rather than quitting after this one.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await get(second, 'idle-active')).toBe(true);
+  });
+
+  it('doesn’t carry on with another song', async () => {
+    const { dir, file } = song(3);
+    const first = make(dir);
+    await first.play(item(1, file));
+    await first.dispose();
+
+    const second = make(dir);
+    expect(await second.adopt(item(2, join(dir, 'other.wav')))).toBeNull();
+    await second.stop();
+    expect(await get(second, 'idle-active')).toBe(true);
+  });
+
+  it('quits after the song if AudioBadger isn’t back by then, and at once with no song', async () => {
+    const { dir, file } = song(1);
+    const first = make(dir);
+    await first.play(item(1, file));
+    await first.dispose();
+    expect(await listening(dir)).toBe(true);
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(await listening(dir)).toBe(false);
+
+    const idle = song(1);
+    const second = make(idle.dir);
+    await second.play(item(2, idle.file));
+    await second.stop();
+    await second.dispose();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await listening(idle.dir)).toBe(false);
   });
 });

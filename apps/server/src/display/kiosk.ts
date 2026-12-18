@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DisplayStatus, ScreenInfo } from '@badger/shared';
 import { run } from '../media/proc.ts';
@@ -34,6 +34,10 @@ export interface KioskOptions {
  * Shows the display page full screen in a locked-down browser window (kiosk mode).
  * Uses its own browser profile so it never touches the host's normal browser.
  * If someone quits it, it is reopened until the host closes it from the host view.
+ *
+ * It stays open while AudioBadger restarts: the browser runs in a process group of its own, so
+ * Ctrl-C in AudioBadger's terminal doesn't reach it, and AudioBadger leaves it open when it stops
+ * (detach). On starting, AudioBadger takes it over again (resume); its page reconnects by itself.
  */
 export class KioskDisplay extends EventEmitter<{ changed: [] }> {
   private proc: ChildProcess | null = null;
@@ -48,17 +52,21 @@ export class KioskDisplay extends EventEmitter<{ changed: [] }> {
   private pageSeenAt = 0;
   private watchdog: NodeJS.Timeout | null = null;
   private readonly profileDir: string;
+  /** Where the party screen is open, while it is: for the next run to take it over. */
+  private readonly savedPath: string;
 
   constructor(
     dataDir: string,
     private readonly log: Logger,
+    private readonly browsers = BROWSERS,
   ) {
     super();
     this.profileDir = join(dataDir, 'display-browser');
+    this.savedPath = join(dataDir, 'display.json');
   }
 
   get browser(): { name: string; bin: string } | null {
-    return BROWSERS.find((b) => existsSync(b.bin)) ?? null;
+    return this.browsers.find((b) => existsSync(b.bin)) ?? null;
   }
 
   async refreshScreens(): Promise<ScreenInfo[]> {
@@ -97,12 +105,44 @@ export class KioskDisplay extends EventEmitter<{ changed: [] }> {
     await this.killStrays();
     this.launch();
     this.watchdog = setInterval(() => this.checkPage(), 5000);
+    this.save();
     this.emit('changed');
+  }
+
+  /** On starting: takes over the party screen a previous run left open. */
+  async resume(): Promise<void> {
+    let saved: KioskOptions;
+    try {
+      saved = JSON.parse(readFileSync(this.savedPath, 'utf8')) as KioskOptions;
+    } catch {
+      return;
+    }
+    if (this.wanted || typeof saved?.url !== 'string') return;
+    if (!(await this.running())) {
+      this.forget();
+      return;
+    }
+    this.wanted = { url: saved.url, screen: saved.screen ?? null };
+    this.pageSeenAt = Date.now();
+    this.watchdog = setInterval(() => this.checkPage(), 5000);
+    this.log.info({ screen: this.wanted.screen?.name }, 'took over the party screen');
+    this.emit('changed');
+  }
+
+  /** On stopping: leaves the party screen open, for the next run to take over (resume). */
+  detach(): void {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.proc = null;
+    this.keepAwake = null;
   }
 
   async close(): Promise<void> {
     const wasOpen = this.wanted !== null;
     this.wanted = null;
+    this.forget();
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -123,11 +163,15 @@ export class KioskDisplay extends EventEmitter<{ changed: [] }> {
           resolve();
         });
       });
+    } else if (wasOpen) {
+      // Taken over from a previous run (resume): this run didn't start it.
+      await this.killStrays();
     }
     if (wasOpen) this.emit('changed');
   }
 
   private launch(): void {
+    this.restartTimer = null;
     const opts = this.wanted;
     const browser = this.browser;
     if (!opts || !browser) return;
@@ -153,14 +197,15 @@ export class KioskDisplay extends EventEmitter<{ changed: [] }> {
     }
     args.push(opts.url);
 
-    const proc = spawn(browser.bin, args, { stdio: 'ignore' });
+    // A process group of its own: Ctrl-C in AudioBadger's terminal reaches the whole group.
+    const proc = spawn(browser.bin, args, { stdio: 'ignore', detached: true });
     this.proc = proc;
     this.pageSeenAt = Date.now();
     this.log.info({ browser: browser.name, screen: opts.screen?.name }, 'display opened');
 
     // Keep the screen from sleeping for as long as the display is up.
     if (proc.pid) {
-      this.keepAwake = spawn('caffeinate', ['-d', '-i', '-w', String(proc.pid)], { stdio: 'ignore' });
+      this.keepAwake = spawn('caffeinate', ['-d', '-i', '-w', String(proc.pid)], { stdio: 'ignore', detached: true });
       this.keepAwake.on('error', () => {});
     }
 
@@ -189,18 +234,48 @@ export class KioskDisplay extends EventEmitter<{ changed: [] }> {
    */
   private checkPage(): void {
     const proc = this.proc;
-    if (!this.wanted || !proc || this.pageSockets > 0) return;
+    if (!this.wanted || this.pageSockets > 0) return;
     if (Date.now() - this.pageSeenAt < PAGE_MISSING_MS) return;
     this.log.info({}, 'party screen page is gone; restarting the browser');
-    proc.kill('SIGTERM'); // the exit handler relaunches it
+    this.pageSeenAt = Date.now();
+    if (proc) {
+      proc.kill('SIGTERM'); // the exit handler relaunches it
+    } else if (!this.restartTimer) {
+      // Taken over from a previous run (resume), so its exit isn't heard: start it over.
+      void this.killStrays().then(() => {
+        if (this.wanted && !this.proc) this.launch();
+      });
+    }
+  }
+
+  private save(): void {
+    try {
+      writeFileSync(this.savedPath, JSON.stringify(this.wanted));
+    } catch (err) {
+      this.log.warn({ err: (err as Error).message }, 'could not write down where the party screen is');
+    }
+  }
+
+  private forget(): void {
+    rmSync(this.savedPath, { force: true });
+  }
+
+  /** Whether a browser with the party screen's profile runs, from this run or one before. */
+  private async running(): Promise<boolean> {
+    try {
+      await run('pgrep', ['-f', '--', `--user-data-dir=${this.profileDir}`]);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** A kiosk left over from a previous run would swallow our launch, so close it first. */
   private async killStrays(): Promise<void> {
-    await run('pkill', ['-f', `--user-data-dir=${this.profileDir}`]).catch(() => {});
+    await run('pkill', ['-f', '--', `--user-data-dir=${this.profileDir}`]).catch(() => {});
     for (let i = 0; i < 20; i++) {
       try {
-        await run('pgrep', ['-f', `--user-data-dir=${this.profileDir}`]);
+        await run('pgrep', ['-f', '--', `--user-data-dir=${this.profileDir}`]);
         await new Promise((r) => setTimeout(r, 150));
       } catch {
         return; // none left

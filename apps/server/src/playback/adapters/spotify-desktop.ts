@@ -5,7 +5,7 @@ import type { QueueItem } from '../../db/store.ts';
 import { ProcessError, run } from '../../media/proc.ts';
 import { EndDetector, type EndDetectorOptions, type Verdict } from '../end-detector.ts';
 import { isAd, parseSpotifyState, SPOTIFY_JXA, toPolledState, type SpotifyState } from './spotify-script.ts';
-import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
+import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter, type ProgressEvent } from './types.ts';
 
 const APP_PATH = '/Applications/Spotify.app';
 const LABEL = 'Spotify (desktop app)';
@@ -143,6 +143,29 @@ export class SpotifyDesktopAdapter extends EventEmitter<AdapterEvents> implement
       throw err;
     }
     this.schedule(session);
+  }
+
+  async adopt(item: QueueItem): Promise<ProgressEvent | null> {
+    const trackId = item.playRef;
+    if (!trackId || !this.settings().spotifyEnabled) return null;
+    // Doesn't start Spotify if it isn't running.
+    const s = await this.state();
+    if (!s.running) return null;
+    const session: Session = {
+      itemId: item.id,
+      wanted: { trackId, title: item.title, artist: item.artist },
+      detector: new EndDetector(trackId, Date.now(), END_OPTIONS).alreadyStarted(),
+      timer: null,
+      positionMs: 0,
+      durationMs: null,
+    };
+    // At its end, it's over: Spotify is paused there (stop()) rather than going on to the album's next song.
+    const verdict = this.feed(session, s);
+    if (verdict !== 'playing' && verdict !== 'paused') return null;
+    this.endSession();
+    this.session = session;
+    this.schedule(session);
+    return { itemId: item.id, positionMs: session.positionMs, durationMs: session.durationMs, playing: verdict === 'playing' };
   }
 
   async pause(): Promise<void> {

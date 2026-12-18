@@ -4,6 +4,7 @@ import type { QueueService } from '../queue/queue-service.ts';
 import { selectNext } from '../queue/selector.ts';
 import type { PlayerAdapter, PlayerKind, Players, ProgressEvent } from './adapters/types.ts';
 import type { FillerPicker } from './filler.ts';
+import type { NowPlaying, NowPlayingMemory } from './now-playing.ts';
 
 export type PlaybackState = 'idle' | 'starting' | 'playing' | 'paused';
 
@@ -18,6 +19,13 @@ const STALL_TIMEOUT_MS = 20_000;
 const MAX_START_ATTEMPTS = 10;
 /** After the host's own pause or play, how long the player's reports may still be from before it. */
 const SETTLE_MS = 2_000;
+/**
+ * A restart within this long carries on: with the song that was playing, if its player still has
+ * it, and with the host's pause and songs from earlier. Started later, it's a new party.
+ */
+const CARRY_ON_WITHIN_MS = 10 * 60_000;
+/** What plays is written down when it changes, and at least this often while AudioBadger runs. */
+const REMEMBER_EVERY_MS = 60_000;
 
 /** Why a song stopped while it was starting: it was skipped or removed, or the app is closing. */
 type CancelReason = 'skipped' | 'removed' | 'shutdown';
@@ -45,6 +53,9 @@ function whenAborted(signal: AbortSignal): Promise<never> {
  * untouched, and it gives way as soon as a guest's song is ready. Starting the app with an
  * empty queue isn't the queue running out: it stays quiet until a song has played, or the host
  * presses Play.
+ *
+ * What plays is written down as it changes (`memory`). The music plays on while AudioBadger
+ * restarts, and on starting it carries on with the song if its player still has it (see carryOn).
  */
 export class PlaybackController extends EventEmitter<{ changed: [] }> {
   state: PlaybackState = 'idle';
@@ -72,6 +83,9 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
   private settleUntil = 0;
   /** A silence may be filled with songs from earlier: a guest's song has played, or the host pressed Play. */
   private mayFill = false;
+  /** What was last written down (without its time), and when. */
+  private remembered = '';
+  private rememberedAt = 0;
 
   constructor(
     private readonly store: Store,
@@ -79,16 +93,14 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     private readonly queue: QueueService,
     private readonly log: Logger,
     private readonly fillers: FillerPicker | null = null,
+    private readonly memory: NowPlayingMemory | null = null,
   ) {
     super();
   }
 
   init(): void {
     this.initialized = true;
-    // Anything left "playing" by a previous run counts as played.
-    for (const item of this.store.listItems(['playing'])) {
-      this.store.updateItem(item.id, { status: 'played', endedAt: Date.now() });
-    }
+    const was = this.memory?.read() ?? null;
     for (const adapter of this.players.all) {
       adapter.on('progress', (e) => this.onProgress(adapter, e));
       adapter.on('ended', ({ itemId }) => {
@@ -102,24 +114,31 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       adapter.on('notice', ({ itemId, message }) => {
         if (!this.isCurrent(adapter, itemId)) return;
         this.alert = message;
-        this.emit('changed');
+        this.changed();
       });
       adapter.on('status', ({ itemId, message }) => {
         if (!this.isCurrent(adapter, itemId) || this.state !== 'starting' || message === this.status) return;
         this.status = message;
-        this.emit('changed');
+        this.changed();
       });
     }
-    this.watchdog = setInterval(() => this.checkStall(), 5000);
+    this.watchdog = setInterval(() => {
+      this.checkStall();
+      this.remember();
+    }, 5000);
     this.queue.on('changed', () => this.kick());
+    // Before anything starts: the song from before a restart may still be playing.
+    this.enqueue(() => this.carryOn(was));
     this.kick();
   }
 
+  /** Lets go of the players; what plays goes on, for a restart to carry on with. */
   async dispose(): Promise<void> {
     this.disposed = true;
     if (this.watchdog) clearInterval(this.watchdog);
     this.starting?.abort.abort('shutdown' satisfies CancelReason);
     await this.chain;
+    this.remember(true);
     for (const adapter of this.players.all) await adapter.dispose().catch(() => {});
   }
 
@@ -161,7 +180,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.state = 'paused';
         this.sample(this.estimatedPosition());
       }
-      this.emit('changed');
+      this.changed();
     });
   }
 
@@ -183,7 +202,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.mayFill = true;
         await this.advance();
       }
-      this.emit('changed');
+      this.changed();
     });
   }
 
@@ -228,6 +247,86 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       () => undefined,
     );
     return result;
+  }
+
+  private changed(): void {
+    this.remember();
+    this.emit('changed');
+  }
+
+  /** Writes down what plays, when it changed or a while has passed (or `now`). */
+  private remember(now = false): void {
+    if (!this.memory || !this.initialized) return;
+    const record: Omit<NowPlaying, 'at'> = {
+      itemId: this.current?.id ?? null,
+      player: this.current ? (this.adapter?.kind ?? null) : null,
+      filler: this.filler,
+      hostPaused: this.hostPaused,
+      mayFill: this.mayFill,
+    };
+    const key = JSON.stringify(record);
+    if (!now && key === this.remembered && Date.now() - this.rememberedAt < REMEMBER_EVERY_MS) return;
+    try {
+      this.memory.write({ ...record, at: Date.now() });
+      this.remembered = key;
+      this.rememberedAt = Date.now();
+    } catch (err) {
+      this.log.warn({ err: (err as Error).message }, 'could not write down what plays');
+    }
+  }
+
+  /**
+   * On starting: if AudioBadger was playing a song when it stopped, and its player still plays it
+   * or has it paused, this carries on with it. Otherwise it counts as played, as anything else left
+   * playing does, and its player is stopped: TIDAL, say, may have gone on to the album's next
+   * song meanwhile. The host's pause and songs from earlier carry on too, unless AudioBadger was
+   * off longer than CARRY_ON_WITHIN_MS.
+   */
+  private async carryOn(was: NowPlaying | null): Promise<void> {
+    const recent = was !== null && Date.now() - was.at < CARRY_ON_WITHIN_MS;
+    let kept: QueueItem | null = null;
+    if (recent) {
+      this.hostPaused = was.hostPaused;
+      this.mayFill = was.mayFill;
+      const item = was.itemId !== null ? this.store.getItem(was.itemId) : undefined;
+      const adapter = this.players.all.find((a) => a.kind === was.player);
+      if (item && adapter && (was.filler || item.status === 'playing')) {
+        if (await this.adopt(item, adapter, was.filler)) kept = item;
+        else await adapter.stop().catch(() => {});
+      }
+    }
+    for (const item of this.store.listItems(['playing'])) {
+      if (item.id !== kept?.id) this.store.updateItem(item.id, { status: 'played', endedAt: Date.now() });
+    }
+    this.changed();
+  }
+
+  /** Makes `item` the current song if `adapter` still has it (see carryOn). */
+  private async adopt(item: QueueItem, adapter: PlayerAdapter, filler: boolean): Promise<boolean> {
+    let progress: ProgressEvent | null = null;
+    try {
+      progress = (await adapter.adopt?.(item)) ?? null;
+    } catch (err) {
+      this.log.warn({ itemId: item.id, err: (err as Error).message }, 'could not check whether the song still plays');
+    }
+    if (!progress) {
+      this.log.info({ itemId: item.id, title: item.title }, 'the song that was playing has stopped');
+      return false;
+    }
+    this.current = item;
+    this.adapter = adapter;
+    this.lastAdapter = adapter;
+    this.filler = filler;
+    if (filler) this.fillers?.started(item);
+    this.durationMs = progress.durationMs ?? item.durationMs;
+    this.state = progress.playing ? 'playing' : 'paused';
+    // Played in the player meanwhile, or paused there.
+    if (progress.playing) this.hostPaused = false;
+    else if (!this.hostPaused) this.alert = `Paused outside AudioBadger (in ${PLAYER_NAMES[adapter.kind]}).`;
+    this.lastProgressAt = Date.now();
+    this.sample(progress.positionMs);
+    this.log.info({ itemId: item.id, title: item.title, via: adapter.kind, positionMs: progress.positionMs }, 'carrying on with the song that was playing');
+    return true;
   }
 
   private isCurrent(adapter: PlayerAdapter, itemId: number): boolean {
@@ -285,7 +384,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.filler = false;
     this.state = 'idle';
     if (this.hostPaused) {
-      this.emit('changed');
+      this.changed();
       return;
     }
     await this.advance();
@@ -313,6 +412,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       const result = await this.startOrFallBack(item, adapter, false);
       if (result === true) {
         this.mayFill = true;
+        this.remember();
         return;
       }
       if (result instanceof StartCancelled) {
@@ -382,7 +482,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.status = null;
     this.durationMs = item.durationMs;
     this.sample(0);
-    this.emit('changed');
+    this.changed();
 
     try {
       this.log.info({ itemId: item.id, title: item.title, via: adapter.kind, filler }, 'starting');
@@ -394,7 +494,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
         this.status = null;
         this.lastProgressAt = Date.now();
         this.sample(0);
-        this.emit('changed');
+        this.changed();
       }
       return true;
     } catch (err) {
@@ -440,7 +540,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
     this.filler = false;
     this.state = 'idle';
     this.sample(0);
-    this.emit('changed');
+    this.changed();
   }
 
   private onProgress(adapter: PlayerAdapter, e: ProgressEvent): void {
@@ -470,7 +570,7 @@ export class PlaybackController extends EventEmitter<{ changed: [] }> {
       changed = true;
     }
     this.sample(e.positionMs);
-    if (changed) this.emit('changed');
+    if (changed) this.changed();
   }
 
   private checkStall(): void {

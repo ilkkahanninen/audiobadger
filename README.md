@@ -81,6 +81,22 @@ Settings (environment variables):
 | `BADGER_DATA_DIR` | `~/Library/Application Support/AudioBadger` | Database, downloads, uploads (moved from `BadgerAudio` on first start, from when the app was called Badger Audio) |
 | `BADGER_MPV_AO` | none | e.g. `null` to silence playback while testing |
 
+### Restarting and quitting
+
+The music and the party screen don't stop when AudioBadger does. To restart it, for an update say,
+press Ctrl-C and run `npm start` again. The song plays on meanwhile, and AudioBadger carries on with
+it if it's back within 10 minutes. The party screen stays open, says "Reconnecting…", and reloads
+itself if the web pages have changed.
+
+- A song from TIDAL or Spotify plays on in its app. A song from a file plays on in mpv, which quits
+  after it if AudioBadger isn't back by then.
+- If the song ended meanwhile, AudioBadger stops its app, which may have gone on to the album's next
+  song, and plays the next one in the queue.
+- A song playing through Roon stops when AudioBadger starts again, and the next one plays.
+- The host's pause carries on, and so do songs from earlier when the queue is empty.
+
+To stop for the night, press **Pause** and **Close party screen** on the host page before quitting.
+
 ## Party screen
 
 On the host page, press **Open party screen**. When a TV or another display is connected, pick it
@@ -91,6 +107,7 @@ in its own private browser profile:
 - Keys, right-click, zooming, text selection and going back are blocked on the page.
 - If someone quits it or closes its window, it reopens within a few seconds. If it keeps closing
   (5 times in a minute), it stays closed and the host page says so.
+- It stays open while AudioBadger restarts (see [Restarting and quitting](#restarting-and-quitting)).
 - The Mac doesn't sleep or turn off the screen while the party screen is open.
 
 To get back to the host page, press ⌘-Tab. Close the party screen with the button on the host page.

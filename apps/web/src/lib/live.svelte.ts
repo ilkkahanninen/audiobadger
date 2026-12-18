@@ -15,10 +15,14 @@ export class Live<T> {
   private ws: WebSocket | null = null;
   private retry = 0;
   private stopped = false;
+  /** The build of the web pages the server served first (see reloadOnUpdate). */
+  private build: string | null = null;
 
+  /** With `reloadOnUpdate`, the page reloads itself once the server serves a new build of the web pages (after an update). */
   constructor(
     private readonly path: string,
     private readonly stateType: string,
+    private readonly options: { reloadOnUpdate?: boolean } = {},
   ) {}
 
   start(): () => void {
@@ -53,6 +57,10 @@ export class Live<T> {
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
+      if (this.options.reloadOnUpdate && typeof msg.build === 'string') {
+        if (this.build !== null && msg.build !== this.build) return location.reload();
+        this.build = msg.build;
+      }
       if (msg.type === this.stateType) {
         this.state = msg.state;
         const serverTime = msg.state.serverTime ?? msg.state.party?.serverTime;

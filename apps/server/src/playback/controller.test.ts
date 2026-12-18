@@ -11,14 +11,19 @@ import type { YtDlp } from '../media/ytdlp.ts';
 import { Party } from '../party.ts';
 import { QueueService } from '../queue/queue-service.ts';
 import { SourceMonitor, type HealthSource } from '../sources.ts';
-import { playersByKind, type AdapterEvents, type PlayerAdapter, type PlayerKind, type Players } from './adapters/types.ts';
+import { playersByKind, type AdapterEvents, type PlayerAdapter, type PlayerKind, type Players, type ProgressEvent } from './adapters/types.ts';
 import { PlaybackController } from './controller.ts';
 import { chooseFiller, FillerPicker } from './filler.ts';
+import type { NowPlaying, NowPlayingMemory } from './now-playing.ts';
 
 class FakeAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
   played: number[] = [];
   stopped = 0;
+  resumed = 0;
   failIds = new Set<number>();
+  /** Songs this player still has after a restart, and where it is in them. */
+  adoptable = new Map<number, Omit<ProgressEvent, 'itemId'>>();
+  adopted: number[] = [];
   constructor(readonly kind: PlayerKind) {
     super();
   }
@@ -30,7 +35,14 @@ class FakeAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
     this.played.push(item.id);
   }
   async pause() {}
-  async resume() {}
+  async resume() {
+    this.resumed++;
+  }
+  async adopt(item: QueueItem) {
+    this.adopted.push(item.id);
+    const progress = this.adoptable.get(item.id);
+    return progress ? { itemId: item.id, ...progress } : null;
+  }
   async stop() {
     this.stopped++;
   }
@@ -44,7 +56,25 @@ const silent = { info() {}, warn() {}, error() {} };
 /** Lets queued playback work run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players, health: HealthSource[] = []) {
+/** What a previous run wrote down, kept in memory. */
+function rememberer() {
+  let saved: NowPlaying | null = null;
+  return {
+    read: () => saved,
+    write: (np: NowPlaying) => {
+      saved = np;
+    },
+    get saved() {
+      return saved;
+    },
+    /** As a run that stopped just now left it. */
+    set(np: Partial<NowPlaying>) {
+      saved = { itemId: null, player: null, filler: false, hostPaused: false, mayFill: true, at: Date.now(), ...np };
+    },
+  };
+}
+
+function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players, health: HealthSource[] = [], memory: NowPlayingMemory | null = null) {
   const store = new Store(openDb(':memory:'));
   const ytdlp = { search: async () => [], version: async () => '1' } as unknown as YtDlp;
   const sources = new SourceMonitor(ytdlp, health);
@@ -67,7 +97,7 @@ function setup(route?: (adapters: Map<PlayKind, PlayerAdapter>) => Players, heal
     fileExists: (path) => !missing.has(path),
     random: () => 0,
   });
-  const playback = new PlaybackController(store, route ? route(adapters) : playersByKind(adapters), queue, silent, fillers);
+  const playback = new PlaybackController(store, route ? route(adapters) : playersByKind(adapters), queue, silent, fillers, memory);
   const party = new Party(store, queue, playback, sources, {
     status: () => ({ port: 80, error: null, override: false }),
   });
@@ -518,6 +548,146 @@ describe('songs from earlier', () => {
     expect(playback.filler).toBe(false);
     expect(file.stopped).toBeGreaterThan(0);
     expect(store.getItem(p1.id)?.status).toBe('played');
+  });
+});
+
+describe('after a restart', () => {
+  it('carries on with the song that was playing, if its player still plays it', async () => {
+    const memory = rememberer();
+    const { store, playback, file, tidal, add } = setup(undefined, [], memory);
+    const song = add('alice', 'song', { playKind: 'tidal', playRef: '42' });
+    store.updateItem(song.id, { status: 'playing', startedAt: 1 });
+    const next = add('bob', 'next');
+    memory.set({ itemId: song.id, player: 'tidal' });
+    tidal.adoptable.set(song.id, { positionMs: 61_000, durationMs: 200_000, playing: true });
+    playback.init();
+
+    await vi.waitFor(() => expect(playback.current?.id).toBe(song.id));
+    await settle();
+    expect(playback.state).toBe('playing');
+    expect(playback.estimatedPosition()).toBeGreaterThanOrEqual(61_000);
+    expect(playback.durationMs).toBe(200_000);
+    expect([...file.played, ...tidal.played]).toEqual([]);
+    expect(store.getItem(song.id)?.status).toBe('playing');
+
+    tidal.end(song.id);
+    await vi.waitFor(() => expect(file.played).toEqual([next.id]));
+    expect(store.getItem(song.id)?.status).toBe('played');
+  });
+
+  it('counts it as played and stops its player when the player has moved on', async () => {
+    const memory = rememberer();
+    const { store, playback, file, tidal, add } = setup(undefined, [], memory);
+    const song = add('alice', 'song', { playKind: 'tidal', playRef: '42' });
+    store.updateItem(song.id, { status: 'playing', startedAt: 1 });
+    const next = add('bob', 'next');
+    memory.set({ itemId: song.id, player: 'tidal' });
+    playback.init();
+
+    await vi.waitFor(() => expect(file.played).toEqual([next.id]));
+    expect(tidal.adopted).toEqual([song.id]);
+    // TIDAL may have gone on to the album's next song.
+    expect(tidal.stopped).toBe(1);
+    expect(store.getItem(song.id)?.status).toBe('played');
+  });
+
+  it('starts afresh when AudioBadger was off for long', async () => {
+    const memory = rememberer();
+    const { store, playback, file, tidal, add, played } = setup(undefined, [], memory);
+    played('carol', 'old', 500);
+    const song = add('alice', 'song', { playKind: 'tidal', playRef: '42' });
+    store.updateItem(song.id, { status: 'playing', startedAt: 1 });
+    memory.set({ itemId: song.id, player: 'tidal', hostPaused: true, at: Date.now() - 11 * 60_000 });
+    tidal.adoptable.set(song.id, { positionMs: 1000, durationMs: 200_000, playing: false });
+    playback.init();
+    await settle();
+
+    expect(tidal.adopted).toEqual([]);
+    expect(store.getItem(song.id)?.status).toBe('played');
+    expect(playback.isHostPaused).toBe(false);
+    // As on any start: songs from earlier wait for the queue to run out.
+    expect(playback.state).toBe('idle');
+    const next = add('bob', 'next');
+    playback.kick();
+    await vi.waitFor(() => expect(file.played).toEqual([next.id]));
+  });
+
+  it('keeps the host’s pause', async () => {
+    const memory = rememberer();
+    const { store, playback, file, add } = setup(undefined, [], memory);
+    const song = add('alice', 'song');
+    store.updateItem(song.id, { status: 'playing', startedAt: 1 });
+    add('bob', 'next');
+    memory.set({ itemId: song.id, player: 'file', hostPaused: true });
+    file.adoptable.set(song.id, { positionMs: 30_000, durationMs: 180_000, playing: false });
+    playback.init();
+
+    await vi.waitFor(() => expect(playback.current?.id).toBe(song.id));
+    await settle();
+    expect(playback.state).toBe('paused');
+    expect(playback.isHostPaused).toBe(true);
+    expect(playback.alert).toBeNull();
+    expect(file.played).toEqual([]);
+
+    await playback.resume();
+    expect(file.resumed).toBe(1);
+    expect(playback.state).toBe('playing');
+  });
+
+  it('says so when the song was paused in its player meanwhile', async () => {
+    const memory = rememberer();
+    const { store, playback, spotify, add } = setup(undefined, [], memory);
+    const song = add('alice', 'song', { playKind: 'spotify', playRef: 'abc' });
+    store.updateItem(song.id, { status: 'playing', startedAt: 1 });
+    memory.set({ itemId: song.id, player: 'spotify' });
+    spotify.adoptable.set(song.id, { positionMs: 30_000, durationMs: 180_000, playing: false });
+    playback.init();
+
+    await vi.waitFor(() => expect(playback.state).toBe('paused'));
+    expect(playback.alert).toBe('Paused outside AudioBadger (in the Spotify app).');
+  });
+
+  it('carries on with a song from earlier as one, and lets a guest’s song take over', async () => {
+    const memory = rememberer();
+    const { store, playback, file, add, played } = setup(undefined, [], memory);
+    const old = played('alice', 'old', 500);
+    memory.set({ itemId: old.id, player: 'file', filler: true });
+    file.adoptable.set(old.id, { positionMs: 10_000, durationMs: 180_000, playing: true });
+    playback.init();
+
+    await vi.waitFor(() => expect(playback.current?.id).toBe(old.id));
+    expect(playback.filler).toBe(true);
+    expect(store.getItem(old.id)).toMatchObject({ status: 'played', endedAt: 500 });
+
+    const next = add('bob', 'next');
+    playback.kick();
+    await vi.waitFor(() => expect(file.played).toEqual([next.id]));
+  });
+
+  it('lets songs from earlier fill a silence, as they did before it', async () => {
+    const memory = rememberer();
+    const { store, playback, file, played } = setup(undefined, [], memory);
+    const old = played('alice', 'old', 500);
+    store.updateSettings({ fillWithPastSongs: true });
+    memory.set({ mayFill: true });
+    playback.init();
+    await vi.waitFor(() => expect(file.played).toEqual([old.id]));
+    expect(playback.filler).toBe(true);
+  });
+
+  it('writes down what plays', async () => {
+    const memory = rememberer();
+    const { playback, add } = setup(undefined, [], memory);
+    const a1 = add('alice', 'a1');
+    playback.init();
+    await vi.waitFor(() => expect(memory.saved).toMatchObject({ itemId: a1.id, player: 'file', filler: false, hostPaused: false, mayFill: true }));
+
+    await playback.pause();
+    expect(memory.saved).toMatchObject({ itemId: a1.id, hostPaused: true });
+    const before = memory.saved!.at;
+    await new Promise((r) => setTimeout(r, 5));
+    await playback.dispose();
+    expect(memory.saved!.at).toBeGreaterThan(before);
   });
 });
 

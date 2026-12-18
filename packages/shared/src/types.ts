@@ -165,7 +165,12 @@ export interface RelayStatusView {
   lockedUntil: number | null;
 }
 
-export type DisplayServerMessage = { type: 'display-state'; state: DisplayStateView };
+export type DisplayServerMessage = {
+  type: 'display-state';
+  state: DisplayStateView;
+  /** The build of the web pages the server serves (null in development): the party screen reloads itself when it changes. */
+  build: string | null;
+};
 
 export interface ScreenInfo {
   id: number;

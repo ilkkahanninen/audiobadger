@@ -35,6 +35,12 @@ export interface PlayerAdapter extends EventEmitter<AdapterEvents> {
   resume(): Promise<void>;
   /** Stops/pauses playback so this adapter is silent. Safe to call when idle. */
   stop(): Promise<void>;
+  /**
+   * After a restart: watches `item` again if this player is still playing it, or has it paused, and
+   * says where it is. Null if the player has moved on or doesn't have it; nothing changes then.
+   */
+  adopt?(item: QueueItem): Promise<ProgressEvent | null>;
+  /** Lets go of the player. What plays goes on, so AudioBadger can carry on with it after a restart (adopt). */
   dispose(): Promise<void>;
 }
 

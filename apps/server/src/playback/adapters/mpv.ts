@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
@@ -6,17 +6,22 @@ import { join } from 'node:path';
 import type { SourceHealth } from '@badger/shared';
 import type { QueueItem } from '../../db/store.ts';
 import { run } from '../../media/proc.ts';
-import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter } from './types.ts';
+import { AdapterUnavailableError, type AdapterEvents, type PlayerAdapter, type ProgressEvent } from './types.ts';
 
 interface Pending {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
 }
 
-/** Plays local files with mpv, controlled over its JSON IPC socket. */
+/**
+ * Plays local files with mpv, controlled over its JSON IPC socket.
+ *
+ * mpv runs in a process group of its own, so Ctrl-C in AudioBadger's terminal doesn't stop it,
+ * and AudioBadger leaves the song playing when it stops. A restarted AudioBadger finds it on the
+ * same socket and carries on (adopt). If AudioBadger isn't back by the song's end, mpv quits.
+ */
 export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAdapter {
   readonly kind = 'file' as const;
-  private proc: ChildProcess | null = null;
   private socket: Socket | null = null;
   private starting: Promise<void> | null = null;
   private requestId = 0;
@@ -119,6 +124,28 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
     await loaded;
   }
 
+  async adopt(item: QueueItem): Promise<ProgressEvent | null> {
+    if (!item.filePath) return null;
+    if (!this.socket && !(await this.attach())) return null;
+    const playlist = (await this.command(['get_property', 'playlist'])) as { filename: string; current?: boolean; id: number }[] | null;
+    const entry = playlist?.find((e) => e.current);
+    if (!entry || entry.filename !== item.filePath) return null;
+    const get = (name: string) => this.command(['get_property', name]).catch(() => null);
+    const [position, duration, paused] = await Promise.all([get('time-pos'), get('duration'), get('pause')]);
+    this.entries.set(entry.id, item.id);
+    this.wanted = item.id;
+    this.currentItemId = item.id;
+    this.position = typeof position === 'number' ? position : 0;
+    this.duration = typeof duration === 'number' ? duration : item.durationMs ? item.durationMs / 1000 : null;
+    this.paused = paused === true;
+    return {
+      itemId: item.id,
+      positionMs: Math.round(this.position * 1000),
+      durationMs: this.duration !== null ? Math.round(this.duration * 1000) : null,
+      playing: !this.paused,
+    };
+  }
+
   async pause(): Promise<void> {
     this.paused = true;
     await this.command(['set_property', 'pause', true]).catch(() => {});
@@ -136,14 +163,19 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
     if (this.socket) await this.command(['stop']).catch(() => {});
   }
 
+  /**
+   * Leaves a song playing, for a restarted AudioBadger to carry on with; mpv quits once it ends,
+   * unless AudioBadger is back by then. With no song, mpv quits now.
+   */
   async dispose(): Promise<void> {
     this.wanted = null;
+    const hasSong = this.currentItemId !== null;
     this.currentItemId = null;
-    if (this.socket) await this.command(['quit']).catch(() => {});
-    this.socket?.destroy();
-    this.proc?.kill();
-    this.proc = null;
+    const socket = this.socket;
+    if (!socket) return;
+    await this.command(hasSong ? ['set_property', 'idle', 'once'] : ['quit']).catch(() => {});
     this.socket = null;
+    socket.destroy();
   }
 
   // ---------- internals ----------
@@ -152,12 +184,14 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
   private readonly events = new EventEmitter<{ event: [Record<string, unknown>] }>();
 
   private async ensureRunning(): Promise<void> {
-    if (this.socket && this.proc && this.proc.exitCode === null) return;
+    if (this.socket) return;
     this.starting ??= this.start().finally(() => (this.starting = null));
     return this.starting;
   }
 
+  /** Connects to the mpv a previous run left on the socket, or starts one. */
   private async start(): Promise<void> {
+    if (await this.attach()) return;
     await rm(this.socketPath, { force: true });
     const args = [
       '--idle=yes',
@@ -171,29 +205,17 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
       `--input-ipc-server=${this.socketPath}`,
     ];
     args.push(...this.extraArgs);
-    const proc = spawn('mpv', args, { stdio: 'ignore' });
-    this.proc = proc;
+    // A process group of its own: Ctrl-C in AudioBadger's terminal reaches the whole group.
+    const proc = spawn('mpv', args, { stdio: 'ignore', detached: true });
+    proc.unref();
     proc.on('error', () => {});
-    proc.on('exit', () => {
-      if (this.proc !== proc) return;
-      this.proc = null;
-      this.socket?.destroy();
-      this.socket = null;
-      const itemId = this.currentItemId;
-      this.currentItemId = null;
-      if (itemId !== null) this.emit('error', { itemId, error: new Error('mpv exited unexpectedly') });
-    });
 
     // Wait for the IPC socket to appear.
     const deadline = Date.now() + 10_000;
     for (;;) {
       try {
-        this.socket = await new Promise<Socket>((resolve, reject) => {
-          const s = connect(this.socketPath);
-          s.once('connect', () => resolve(s));
-          s.once('error', reject);
-        });
-        break;
+        await this.use(await openSocket(this.socketPath));
+        return;
       } catch {
         if (Date.now() > deadline || proc.exitCode !== null) {
           proc.kill();
@@ -202,17 +224,44 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
         await new Promise((r) => setTimeout(r, 100));
       }
     }
+  }
 
-    const socket = this.socket;
+  /** Connects to an mpv already on the socket: one a previous run left playing. */
+  private async attach(): Promise<boolean> {
+    try {
+      await this.use(await openSocket(this.socketPath));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async use(socket: Socket): Promise<void> {
+    this.socket = socket;
     socket.setEncoding('utf8');
     socket.on('data', (chunk: string) => this.onData(chunk));
+    socket.on('error', () => {});
     socket.on('close', () => {
       for (const p of this.pending.values()) p.reject(new Error('mpv connection closed'));
       this.pending.clear();
+      // mpv quit or crashed (dispose lets go of the socket first).
+      if (this.socket !== socket) return;
+      this.socket = null;
+      const itemId = this.currentItemId;
+      this.currentItemId = null;
+      if (itemId !== null) this.emit('error', { itemId, error: new Error('mpv exited unexpectedly') });
     });
-    await this.command(['observe_property', 1, 'time-pos']);
-    await this.command(['observe_property', 2, 'duration']);
-    await this.command(['observe_property', 3, 'pause']);
+    try {
+      await this.command(['observe_property', 1, 'time-pos']);
+      await this.command(['observe_property', 2, 'duration']);
+      await this.command(['observe_property', 3, 'pause']);
+      // The run before may have asked it to quit after its song (dispose).
+      await this.command(['set_property', 'idle', 'yes']);
+    } catch (err) {
+      if (this.socket === socket) this.socket = null;
+      socket.destroy();
+      throw err;
+    }
   }
 
   private onData(chunk: string): void {
@@ -294,4 +343,12 @@ export class MpvAdapter extends EventEmitter<AdapterEvents> implements PlayerAda
       socket.write(`${JSON.stringify({ command: cmd, request_id: id })}\n`);
     });
   }
+}
+
+function openSocket(path: string): Promise<Socket> {
+  return new Promise<Socket>((resolve, reject) => {
+    const s = connect(path);
+    s.once('connect', () => resolve(s));
+    s.once('error', reject);
+  });
 }

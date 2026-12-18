@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -23,6 +24,7 @@ import { TidalDesktopAdapter } from './playback/adapters/tidal-desktop.ts';
 import { RoonAdapter, roonImageUrl } from './playback/adapters/roon.ts';
 import type { PlayerAdapter, Players } from './playback/adapters/types.ts';
 import { PlaybackController } from './playback/controller.ts';
+import { NowPlayingFile } from './playback/now-playing.ts';
 import { relayTarget } from './relay/local-proxy.ts';
 import { RelayClient, type RelayConfig } from './relay/relay-client.ts';
 import { FillerPicker } from './playback/filler.ts';
@@ -118,7 +120,7 @@ const covers = new CoverArt(config.mediaDir, log);
 const queue = new QueueService(store, config, ytdlp, sources, log, { nativeCheck, searchers, gains, covers });
 // Songs from earlier: files play with mpv; Spotify/TIDAL songs only while their app or Roon works.
 const fillers = new FillerPicker(store, { canPlay: (kind) => kind === 'file' || sources.isOk(kind) || roon.active });
-const playback = new PlaybackController(store, players, queue, log, fillers);
+const playback = new PlaybackController(store, players, queue, log, fillers, new NowPlayingFile(join(config.dataDir, 'now-playing.json')));
 const guestListener = new GuestListener(
   app.server,
   { mainPort: config.port, host: config.host, override: config.guestPortOverride },
@@ -170,7 +172,7 @@ function broadcast(): void {
   }
   if (displaySockets.size > 0) {
     const state = party.displayState(base);
-    for (const ws of displaySockets) send(ws, { type: 'display-state', state } satisfies DisplayServerMessage);
+    for (const ws of displaySockets) send(ws, { type: 'display-state', state, build: webBuild } satisfies DisplayServerMessage);
   }
 }
 
@@ -222,6 +224,10 @@ await app.register(multipart);
 await app.register(websocket);
 
 const hasWebBuild = existsSync(join(config.webDistDir, 'index.html'));
+/** Changes with each build of the web pages: the party screen reloads itself when it does. */
+const webBuild = hasWebBuild
+  ? createHash('sha256').update(readFileSync(join(config.webDistDir, 'index.html'))).digest('hex').slice(0, 16)
+  : null;
 await app.register(fastifyStatic, {
   root: hasWebBuild ? config.webDistDir : config.mediaDir,
   wildcard: false,
@@ -280,7 +286,7 @@ app.register(async (ws) => {
     // The kiosk browser we launched identifies itself, so we can tell when its window is gone.
     const isKiosk = isLoopback(req) && new URL(req.url, 'http://x').searchParams.get('kiosk') === '1';
     if (isKiosk) kiosk.pageConnection(1);
-    send(socket, { type: 'display-state', state: party.displayState(party.buildBase()) } satisfies DisplayServerMessage);
+    send(socket, { type: 'display-state', state: party.displayState(party.buildBase()), build: webBuild } satisfies DisplayServerMessage);
     socket.on('close', () => {
       displaySockets.delete(socket);
       if (isKiosk) kiosk.pageConnection(-1);
@@ -306,6 +312,7 @@ void roonLibrary.check();
 sources.start();
 queue.init();
 playback.init();
+void kiosk.resume();
 const timers = [
   setInterval(() => void queue.cleanupFiles().catch((err) => log.warn(err, 'cleanup failed')), 10 * 60_000),
   // Keeps the "active users" count fresh as guests drift away.
@@ -328,13 +335,19 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info(`${signal} received, shutting down`);
+  const leftOn = [playback.current ? 'the song' : null, kiosk.status().running ? 'the party screen' : null].filter(Boolean);
   timers.forEach(clearInterval);
   sources.stop();
-  await kiosk.close();
+  kiosk.detach();
   await playback.dispose();
   await guestListener.close();
   relay.close();
   await app.close();
+  if (leftOn.length > 0) {
+    log.info(
+      `Left ${leftOn.join(' and ')} on: AudioBadger carries on with them if it starts again within 10 minutes. To stop for the night, press Pause and Close party screen on the host page before quitting.`,
+    );
+  }
   process.exit(0);
 }
 process.on('SIGINT', () => void shutdown('SIGINT'));

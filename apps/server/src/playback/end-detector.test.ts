@@ -17,6 +17,13 @@ describe('EndDetector', () => {
     expect(d.update(st(0, true, 'other'), 16_000)).toBe('start-timeout');
   });
 
+  it('watches a track that was already playing, paused or not (after a restart)', () => {
+    const d = new EndDetector(T, 0).alreadyStarted();
+    expect(d.update(st(60_000, false), 20_000)).toBe('paused');
+    expect(d.update(st(61_000), 21_000)).toBe('playing');
+    expect(new EndDetector(T, 0).alreadyStarted().update(st(60_000, true, 'other'), 1000)).toBe('end-now');
+  });
+
   it('plays normally', () => {
     const d = new EndDetector(T, 0);
     expect(d.update(st(0), 500)).toBe('playing');
